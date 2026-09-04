@@ -10,7 +10,7 @@ from app.core.settings import settings
 from app.core.time import normalize_timezone_offset, parse_timezone_offset_to_minutes
 from app.db import session_scope
 from app.models import BackupSchedule
-from app.services import task_orchestration_service
+from app.services import task_orchestration_service, task_recovery_service
 import logging
 
 
@@ -142,6 +142,14 @@ def resolve_schedule_device_ids(
     )
 
 
+def run_stale_task_recovery() -> None:
+    """收敛已不在任何响应 worker 上的长期 running 备份任务。"""
+    with session_scope() as session:
+        recovered = task_recovery_service.recover_stale_running_backups(session)
+    if recovered:
+        logger.warning("Stale backup recovery completed: recovered=%s", len(recovered))
+
+
 def run_cleanup() -> None:
     """运行过期的备份清理任务和日志清理任务"""
     with session_scope() as session:
@@ -225,6 +233,15 @@ def sync_scheduler_from_db() -> None:
         CronTrigger.from_crontab("0 3 * * *", timezone=_scheduler.timezone),
         id="backup_cleanup",
         replace_existing=True,
+    )
+    _scheduler.add_job(
+        run_stale_task_recovery,
+        "interval",
+        seconds=300,
+        id="backup_stale_task_recovery",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
     )
 
     for s in schedules:

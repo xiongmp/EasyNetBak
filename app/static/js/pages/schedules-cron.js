@@ -1,54 +1,6 @@
 window.NB.ready(function initSchedulesCron() {
       const controller = new AbortController();
       const localeCapabilities = (window.NB && window.NB.i18n && window.NB.i18n.capabilities) || {};
-      // cronstrue 默认按 Linux 周定义解析（0=周日），这里把 APScheduler 周数字（0=周一, 6=周日）
-      // 转成 Linux 语义，仅用于前端文案展示，不影响后端实际调度。
-      function normalizeApschedulerCronForCronstrue(expr) {
-        if (!expr || typeof expr !== "string") return expr;
-        const parts = expr.trim().split(/\s+/);
-        if (parts.length !== 5) return expr;
-
-        const apsToLinuxDow = (n) => (n === 6 ? 0 : n + 1);
-
-        const mapDowSegment = (segment) => {
-          const s = (segment || "").trim();
-          if (!s || s === "*" || s.includes("/") || /[A-Za-z]/.test(s)) return s;
-
-          if (/^\d+$/.test(s)) {
-            const n = Number(s);
-            if (Number.isInteger(n) && n >= 0 && n <= 6) return String(apsToLinuxDow(n));
-            return s;
-          }
-
-          const m = s.match(/^(\d+)-(\d+)$/);
-          if (!m) return s;
-          const start = Number(m[1]);
-          const end = Number(m[2]);
-          if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || start > 6 || end < 0 || end > 6) {
-            return s;
-          }
-
-          const apsDays = [];
-          let cur = start;
-          while (true) {
-            apsDays.push(cur);
-            if (cur === end) break;
-            cur = (cur + 1) % 7;
-          }
-          const linuxDays = apsDays.map(apsToLinuxDow);
-          const uniq = Array.from(new Set(linuxDays));
-          if (uniq.length === 7) return "*";
-          return uniq.join(",");
-        };
-
-        const dowField = parts[4];
-        parts[4] = dowField
-          .split(",")
-          .map(mapDowSegment)
-          .join(",");
-        return parts.join(" ");
-      }
-
       function updateCronMeaning(inputEl, targetEl) {
         if (!inputEl || !targetEl) return;
         const val = inputEl.value || inputEl.getAttribute("data-cron");
@@ -57,7 +9,7 @@ window.NB.ready(function initSchedulesCron() {
           return;
         }
         try {
-          const normalizedCron = normalizeApschedulerCronForCronstrue(val);
+          const normalizedCron = NB.cron.normalizeApschedulerCronForCronstrue(val);
           let meaning = cronstrue.toString(normalizedCron, {
             locale: localeCapabilities.cron_locale || "en",
             use24HourTimeFormat: true 

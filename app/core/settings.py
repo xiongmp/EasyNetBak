@@ -48,6 +48,11 @@ class CelerySettings(BaseSettings):
     task_soft_time_limit_seconds: int = Field(0, alias="CELERY_TASK_SOFT_TIME_LIMIT_SECONDS")
     # 任务硬超时时间(秒)，超时会强制终止任务
     task_time_limit_seconds: int = Field(300, alias="CELERY_TASK_TIME_LIMIT_SECONDS")
+    # 长时间处于 running 且 worker 已找不到的任务回收阈值(秒)
+    stale_task_recovery_seconds: int = Field(
+        3600,
+        alias="CELERY_STALE_TASK_RECOVERY_SECONDS",
+    )
     # 批量定时任务完成状态检查的轮询间隔(秒)
     schedule_finalize_poll_seconds: int = Field(5, alias="CELERY_SCHEDULE_FINALIZE_POLL_SECONDS")
     # 批量定时任务完成状态检查的最大轮询次数 (默认 720 次 * 5秒 = 1小时)

@@ -92,7 +92,7 @@ def _abort_backup_execution(
         error_message=error_message,
         failure_type=failure_type,
     )
-    if record:
+    if record and record.status == task_state_service.BACKUP_RECORD_STATUS_FAILED:
         check_and_alert(session, record, skip_email=skip_email)
     task_observability_service.flush_task_event_buffer(logger=logger, force=True)
     raise BackupExecutionAborted({"ok": False, "reason": reason, "record_id": str(record_id)})
@@ -152,11 +152,22 @@ def load_backup_execution_context(
             skip_email=skip_email,
         )
 
-    crud.update_backup_record_status(
+    running_record = crud.update_backup_record_status(
         session,
         record_id=record_id,
         status=task_state_service.BACKUP_RECORD_STATUS_RUNNING,
     )
+    if running_record is None:
+        raise BackupExecutionAborted({"ok": False, "reason": "record_not_found", "record_id": str(record_id)})
+    if running_record.status != task_state_service.BACKUP_RECORD_STATUS_RUNNING:
+        raise BackupExecutionAborted(
+            {
+                "ok": True,
+                "reason": "already_finished",
+                "record_id": str(record_id),
+                "status": str(running_record.status),
+            }
+        )
     run_id = session.exec(
         select(BackupScheduleRunItem.run_id)
         .where(BackupScheduleRunItem.backup_id == record_id)
@@ -270,6 +281,20 @@ def finalize_backup_execution(
                 duration_seconds=duration,
                 failure_type=None,
             )
+            if record is not None and record.status != task_state_service.BACKUP_RECORD_STATUS_SUCCEEDED:
+                logger.warning(
+                    "Ignored late backup success record=%s existing_status=%s",
+                    context.record_id,
+                    record.status,
+                )
+                return BackupFinalizeResult(
+                    response={
+                        "ok": False,
+                        "record_id": str(context.record_id),
+                        "reason": "record_already_finalized",
+                        "status": str(record.status),
+                    }
+                )
             if record:
                 finished_at = record.finished_at or record.started_at
                 if crud.get_setting(session, key="s3_enabled") == "1":
@@ -457,6 +482,21 @@ def finalize_backup_execution(
             duration_seconds=duration,
             failure_type=failure_type,
         )
+        if record is not None and record.status != task_state_service.BACKUP_RECORD_STATUS_FAILED:
+            logger.warning(
+                "Ignored late backup failure record=%s existing_status=%s attempted_failure_type=%s",
+                context.record_id,
+                record.status,
+                failure_type,
+            )
+            return BackupFinalizeResult(
+                response={
+                    "ok": False,
+                    "record_id": str(context.record_id),
+                    "reason": "record_already_finalized",
+                    "status": str(record.status),
+                }
+            )
         if record:
             task_observability_service.log_task_event(
                 logger,

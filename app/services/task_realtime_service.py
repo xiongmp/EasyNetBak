@@ -556,6 +556,113 @@ def _task_event_message(event: TaskEvent, details: dict[str, Any], *, locale: st
         fail_count = int(details.get("fail_count") or 0)
         cancelled_count = int(details.get("cancelled_count") or 0)
         changed_count = int(details.get("changed_count") or 0)
+        def detail_flag(name: str, fallback_name: str = "") -> bool:
+            if name in details:
+                return bool(details.get(name))
+            return bool(details.get(fallback_name)) if fallback_name else False
+
+        summary_rule_enabled = detail_flag("summary_rule_enabled", "always_send")
+        failure_rule_enabled = detail_flag("failure_rule_enabled", "alert_on_fail")
+        cancelled_rule_enabled = detail_flag("cancelled_rule_enabled", "alert_on_fail")
+        change_rule_enabled = detail_flag("change_rule_enabled", "alert_on_change")
+        rule_enabled = (
+            bool(details.get("rule_enabled"))
+            if "rule_enabled" in details
+            else any(
+                (
+                    summary_rule_enabled,
+                    failure_rule_enabled,
+                    cancelled_rule_enabled,
+                    change_rule_enabled,
+                )
+            )
+        )
+        notification_enabled_label = event_text("notification_enabled")
+        notification_disabled_label = event_text("notification_disabled")
+        notification_rule_status = event_text(
+            "notification_rule_status",
+            {
+                "summary": notification_enabled_label if summary_rule_enabled else notification_disabled_label,
+                "failure": notification_enabled_label if failure_rule_enabled else notification_disabled_label,
+                "cancelled": notification_enabled_label if cancelled_rule_enabled else notification_disabled_label,
+                "change": notification_enabled_label if change_rule_enabled else notification_disabled_label,
+            },
+        )
+        email_attempted = bool(details.get("email_attempted"))
+        email_sent = bool(details.get("email_sent"))
+        delivery_attempted_count = int(
+            details.get("delivery_attempted_count")
+            if details.get("delivery_attempted_count") is not None
+            else (1 if email_attempted else 0)
+        )
+        delivery_sent_count = int(
+            details.get("delivery_sent_count")
+            if details.get("delivery_sent_count") is not None
+            else (1 if email_sent else 0)
+        )
+        delivery_failed_count = int(
+            details.get("delivery_failed_count")
+            if details.get("delivery_failed_count") is not None
+            else (1 if email_attempted and not email_sent else 0)
+        )
+        trigger_reason = str(details.get("trigger_reason") or details.get("reason") or "").strip()
+        trigger_label_map = {
+            "always_send_summary": event_text("notification_trigger_always"),
+            "failure_rule_matched": event_text("notification_trigger_failure"),
+            "config_changed": event_text("notification_trigger_change"),
+            "no_rule_matched": event_text("notification_trigger_no_match"),
+            "rule_disabled": event_text("notification_trigger_disabled"),
+        }
+        trigger_label = trigger_label_map.get(trigger_reason, trigger_reason)
+        skipped = bool(details.get("skipped"))
+        reason = str(details.get("reason") or "").strip()
+        if email_attempted:
+            notification_decision_status = event_text(
+                "notification_decision_matched",
+                {"value": trigger_label or event_text("notification_trigger_matched")},
+            )
+        elif not rule_enabled:
+            notification_decision_status = event_text("notification_decision_disabled")
+        elif skipped and reason == "no_rule_matched":
+            notification_decision_status = event_text(
+                "notification_decision_no_event" if not fail_count and not cancelled_count and not changed_count
+                else "notification_decision_no_match"
+            )
+        else:
+            notification_decision_status = event_text(
+                "notification_decision_completed",
+                {"value": trigger_label or event_text("notification_trigger_completed")},
+            )
+        if email_sent and delivery_failed_count:
+            notification_delivery_status = event_text(
+                "notification_delivery_partial",
+                {
+                    "sent": delivery_sent_count,
+                    "attempted": delivery_attempted_count,
+                    "failed": delivery_failed_count,
+                },
+            )
+        elif email_sent:
+            notification_delivery_status = event_text(
+                "notification_delivery_sent",
+                {"sent": delivery_sent_count, "attempted": delivery_attempted_count},
+            )
+        elif email_attempted and delivery_failed_count:
+            notification_delivery_status = event_text(
+                "notification_delivery_failed",
+                {"failed": delivery_failed_count, "attempted": delivery_attempted_count},
+            )
+        elif not email_attempted and (not rule_enabled or skipped):
+            notification_delivery_status = event_text("notification_delivery_not_sent")
+        elif reason == "no_channel_matched" or not delivery_attempted_count:
+            notification_delivery_status = event_text("notification_delivery_no_channel")
+        else:
+            notification_delivery_status = event_text("notification_delivery_not_sent")
+        if details.get("error"):
+            notification_delivery_status += event_text(
+                "notification_error_suffix",
+                {"value": str(details.get("error") or "").strip()},
+            )
         duration_text = str(details.get("duration_text") or "").strip()
         if not duration_text and duration_seconds is not None:
             duration_text = str(duration_seconds)
@@ -623,6 +730,9 @@ def _task_event_message(event: TaskEvent, details: dict[str, Any], *, locale: st
                 "fail_count": fail_count,
                 "cancelled_count": cancelled_count,
                 "changed_count": changed_count,
+                "notification_rule_status": notification_rule_status,
+                "notification_decision_status": notification_decision_status,
+                "notification_delivery_status": notification_delivery_status,
                 "total_duration_suffix": (
                     event_text("total_duration_suffix", {"value": duration_text}) if duration_text else ""
                 ),

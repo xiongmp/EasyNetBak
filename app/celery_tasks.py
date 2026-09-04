@@ -10,7 +10,7 @@ from uuid import UUID
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from celery import Task
-from celery.exceptions import SoftTimeLimitExceeded
+from celery.exceptions import SoftTimeLimitExceeded, WorkerLostError
 from celery.signals import task_failure, task_revoked
 from sqlmodel import select
 
@@ -253,7 +253,9 @@ def _mark_backup_record_failed_if_unfinished(
 
 class BaseTask(Task):
     acks_late = True
-    reject_on_worker_lost = True
+    # Worker 丢失时让任务进入失败回调并收敛数据库状态，避免被反复重投后
+    # 长时间停留在 running。
+    reject_on_worker_lost = False
 
 
 @celery_app.task(bind=True, base=BaseTask, name="app.backup_record")
@@ -629,6 +631,8 @@ def _on_backup_record_task_failure(
     failure_type = "TASK_FAILURE"
     if isinstance(exception, SoftTimeLimitExceeded):
         failure_type = "TIME_LIMIT"
+    elif isinstance(exception, WorkerLostError):
+        failure_type = "WORKER_LOST"
     task_observability_service.log_task_event(
         logger,
         level="warning",

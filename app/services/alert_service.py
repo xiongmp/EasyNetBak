@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from html import escape
 import logging
+import re
 from datetime import datetime
 from uuid import UUID
 from sqlmodel import Session
@@ -18,6 +19,14 @@ from app.i18n.email import render_email_template
 from app.i18n.validators import normalize_locale
 
 logger = logging.getLogger(__name__)
+
+
+def _sanitize_notification_error(value: object) -> str:
+    """Keep notification errors useful in task logs without exposing secrets."""
+    text = str(value or "").replace("\r", " ").replace("\n", " ")
+    text = re.sub(r"https?://[^\s]+", "[redacted-url]", text)
+    text = re.sub(r"(?i)(token|secret|password|key)=([^&\s]+)", r"\1=[redacted]", text)
+    return text[:500]
 
 
 def _alert_result(
@@ -90,7 +99,7 @@ def _send_alert_email(
             email_attempted=True,
             email_sent=False,
             reason="email_send_failed",
-            error=str(exc),
+            error=_sanitize_notification_error(exc),
         )
 
 
@@ -653,6 +662,10 @@ def check_and_alert_batch(
         if session is not None
         else notification_routing_service.is_builtin_policy_enabled(session, "summary")
     )
+    summary_rule_enabled = bool(always_send)
+    failure_rule_enabled = bool(failure_event_enabled)
+    cancelled_rule_enabled = bool(cancelled_event_enabled)
+    change_rule_enabled = bool(change_event_enabled)
 
     for record in records:
         device = crud.get_device(session, record.device_id)
@@ -719,6 +732,13 @@ def check_and_alert_batch(
             "always_send": bool(always_send),
             "alert_on_fail": bool(alert_on_fail),
             "alert_on_change": bool(alert_on_change),
+            "summary_rule_enabled": summary_rule_enabled,
+            "failure_rule_enabled": failure_rule_enabled,
+            "cancelled_rule_enabled": cancelled_rule_enabled,
+            "change_rule_enabled": change_rule_enabled,
+            "delivery_attempted_count": 0,
+            "delivery_sent_count": 0,
+            "delivery_failed_count": 0,
         }
     if not should_send:
         trigger_reason = "custom_policy"
@@ -897,10 +917,16 @@ def check_and_alert_batch(
                 **changed_summary_metadata.get(record.id, _structured_change_metadata(None)),
             }
         )
+    delivery_attempted_count = 0
+    delivery_sent_count = 0
+    delivery_failed_count = 0
     try:
         if session is None:
             email_sent = send_email(subject, content, content_type="html")
             attempted = True
+            delivery_attempted_count = 1
+            delivery_sent_count = 1 if email_sent else 0
+            delivery_failed_count = 0 if email_sent else 1
         else:
             dispatch_result = notification_routing_service.dispatch_event(
                 session,
@@ -924,13 +950,18 @@ def check_and_alert_batch(
             )
             attempted = bool(dispatch_result["attempted"])
             email_sent = bool(dispatch_result["sent"])
+            delivery_attempted_count = int(dispatch_result.get("attempted") or 0)
+            delivery_sent_count = int(dispatch_result.get("sent") or 0)
+            delivery_failed_count = int(dispatch_result.get("failed") or 0)
         reason = "batch_summary_sent" if email_sent else ("no_channel_matched" if not attempted else "notification_send_failed")
         error = ""
     except Exception as exc:
         attempted = True
         email_sent = False
+        delivery_attempted_count = max(1, delivery_attempted_count)
+        delivery_failed_count = max(1, delivery_failed_count)
         reason = "notification_send_failed"
-        error = str(exc)
+        error = _sanitize_notification_error(exc)
     return {
         "mode": "batch_summary",
         "rule_enabled": True,
@@ -947,4 +978,11 @@ def check_and_alert_batch(
         "always_send": bool(always_send),
         "alert_on_fail": bool(alert_on_fail),
         "alert_on_change": bool(alert_on_change),
+        "summary_rule_enabled": summary_rule_enabled,
+        "failure_rule_enabled": failure_rule_enabled,
+        "cancelled_rule_enabled": cancelled_rule_enabled,
+        "change_rule_enabled": change_rule_enabled,
+        "delivery_attempted_count": delivery_attempted_count,
+        "delivery_sent_count": delivery_sent_count,
+        "delivery_failed_count": delivery_failed_count,
     }

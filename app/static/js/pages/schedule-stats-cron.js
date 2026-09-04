@@ -5,7 +5,8 @@ window.NB.ready(function initScheduleStatsCron() {
           const cron = cronEl.getAttribute("data-cron");
           if (cron) {
             try {
-              let meaning = cronstrue.toString(cron, { 
+              const normalizedCron = NB.cron.normalizeApschedulerCronForCronstrue(cron);
+              let meaning = cronstrue.toString(normalizedCron, {
                 locale: localeCapabilities.cron_locale || "en",
                 use24HourTimeFormat: true
               });

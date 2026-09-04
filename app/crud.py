@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from typing import Iterable, Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import case, desc, false, func, or_
+from sqlalchemy import case, desc, false, func, or_, update
 from sqlmodel import Session, select, delete
 
 from app.models import (
@@ -967,9 +967,25 @@ def update_backup_record_status(
     record = session.get(BackupRecord, record_id)
     if record is None:
         return None
-    record.status = (status or "").strip() or task_state_service.BACKUP_RECORD_STATUS_PLANNED
-    session.add(record)
-    return _flush_and_refresh(session, record)
+    normalized_status = (status or "").strip() or task_state_service.BACKUP_RECORD_STATUS_PLANNED
+    if task_state_service.is_backup_record_terminal_status(record.status):
+        return record
+
+    values: dict[str, object] = {"status": normalized_status}
+    if normalized_status == task_state_service.BACKUP_RECORD_STATUS_RUNNING and record.status != normalized_status:
+        values["started_at"] = datetime.utcnow()
+
+    session.exec(
+        update(BackupRecord)
+        .where(
+            BackupRecord.id == record_id,
+            BackupRecord.status.in_(task_state_service.BACKUP_RECORD_ACTIVE_STATUSES),
+        )
+        .values(**values)
+    )
+    session.flush()
+    session.refresh(record)
+    return record
 
 
 def finish_backup_record(
@@ -985,20 +1001,34 @@ def finish_backup_record(
     record = session.get(BackupRecord, record_id)
     if record is None:
         return None
-    record.status = task_state_service.backup_record_terminal_status(success=bool(success))
-    record.finished_at = datetime.utcnow()
-    record.success = success
-    record.config_text = config_text
-    record.config_snapshot_hash = (
+    if task_state_service.is_backup_record_terminal_status(record.status):
+        return record
+    finished_at = datetime.utcnow()
+    config_snapshot_hash = (
         hashlib.sha256(config_text.encode("utf-8")).hexdigest()
         if success and config_text is not None
         else None
     )
-    record.error_message = error_message
-    record.duration_seconds = duration_seconds
-    record.failure_type = failure_type
-    session.add(record)
-    return _flush_and_refresh(session, record)
+    session.exec(
+        update(BackupRecord)
+        .where(
+            BackupRecord.id == record_id,
+            BackupRecord.status.in_(task_state_service.BACKUP_RECORD_ACTIVE_STATUSES),
+        )
+        .values(
+            status=task_state_service.backup_record_terminal_status(success=bool(success)),
+            finished_at=finished_at,
+            success=bool(success),
+            config_text=config_text,
+            config_snapshot_hash=config_snapshot_hash,
+            error_message=error_message,
+            duration_seconds=duration_seconds,
+            failure_type=failure_type,
+        )
+    )
+    session.flush()
+    session.refresh(record)
+    return record
 
 
 def cancel_backup_record(
@@ -1011,13 +1041,25 @@ def cancel_backup_record(
     record = session.get(BackupRecord, record_id)
     if record is None:
         return None
-    record.status = task_state_service.BACKUP_RECORD_STATUS_CANCELLED
-    record.finished_at = datetime.utcnow()
-    record.success = False
-    record.error_message = (error_message or "").strip() or "Task cancelled"
-    record.failure_type = (failure_type or "").strip() or "CANCELLED"
-    session.add(record)
-    return _flush_and_refresh(session, record)
+    if task_state_service.is_backup_record_terminal_status(record.status):
+        return record
+    session.exec(
+        update(BackupRecord)
+        .where(
+            BackupRecord.id == record_id,
+            BackupRecord.status.in_(task_state_service.BACKUP_RECORD_ACTIVE_STATUSES),
+        )
+        .values(
+            status=task_state_service.BACKUP_RECORD_STATUS_CANCELLED,
+            finished_at=datetime.utcnow(),
+            success=False,
+            error_message=(error_message or "").strip() or "Task cancelled",
+            failure_type=(failure_type or "").strip() or "CANCELLED",
+        )
+    )
+    session.flush()
+    session.refresh(record)
+    return record
 
 
 def list_backups(session: Session, *, limit: int = 50) -> list[BackupRecord]:
