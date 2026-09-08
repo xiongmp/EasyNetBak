@@ -46,6 +46,8 @@ AUDIT_ACTION_MAP = {
     "CREATE_USER": "创建用户",
     "UPDATE_USER": "更新用户",
     "DELETE_USER": "删除用户",
+    "ENABLE_USER": "启用用户账号",
+    "DISABLE_USER": "禁用用户账号",
     "RESET_RECOVERY_CODES": "重置恢复码",
     "USE_RECOVERY_CODE": "使用恢复码",
     "CREATE_ROLE": "创建角色",

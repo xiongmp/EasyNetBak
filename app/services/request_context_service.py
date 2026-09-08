@@ -64,8 +64,10 @@ def load_auth_context(*, user_id: int = 0, api_key_str: str | None = None) -> Re
         elif user_id > 0:
             user = crud.get_user(session, user_id)
 
-        if user:
+        if user and user.is_active:
             session.refresh(user)
             session.expunge(user)
+        else:
+            user = None
 
     return build_request_context(user=user, timezone_offset=timezone_str)

@@ -1791,6 +1791,7 @@ def update_user(
     *,
     username: str | None = None,
     role: str | None = None,
+    is_active: bool | None = None,
     password: str | None = None,
     group_access_type: str | None = None,
     allowed_group_ids: str | None = None,
@@ -1817,6 +1818,9 @@ def update_user(
         role = (role or "").strip().lower()
         if role and get_role_by_code(session, role) is not None:
             user.role = role
+
+    if is_active is not None:
+        user.is_active = bool(is_active)
 
     if group_access_type is not None:
         user.group_access_type = group_access_type
@@ -1864,6 +1868,8 @@ def authenticate_user(session: Session, *, username: str, password: str) -> User
     if user is None:
         return None
     if not verify_password(password, user.password_hash):
+        return None
+    if not user.is_active:
         return None
     return user
 

@@ -3,6 +3,21 @@ window.NB = window.NB || {};
 (function () {
   "use strict";
 
+  function consumeFlashQueryParams() {
+    if (!window.history?.replaceState || !window.location?.search) return;
+
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("msg") && !url.searchParams.has("err")) return;
+
+    url.searchParams.delete("msg");
+    url.searchParams.delete("err");
+    window.history.replaceState(
+      window.history.state,
+      document.title,
+      `${url.pathname}${url.search}${url.hash}`,
+    );
+  }
+
   window.NB.ready(function initAppShell() {
     const cleanups = [];
     const activeLink = document.querySelector(".sidebar .nav-link.active");
@@ -19,6 +34,7 @@ window.NB = window.NB || {};
     const flash = window.NB_FLASH || {};
     if (flash.message) window.NB.showToast(flash.message, "success");
     if (flash.error) window.NB.showToast(flash.error, "error");
+    consumeFlashQueryParams();
 
     cleanups.push(window.NB.delegate(document, "click", ".btn-delete-ask", function (event, button) {
       event.preventDefault();

@@ -1,0 +1,52 @@
+.users-table .user-status-header {
+  white-space: nowrap;
+}
+
+.users-table .user-status-cell {
+  vertical-align: middle;
+}
+
+.users-table .user-status-content {
+  width: 112px;
+  min-height: 28px;
+  margin-inline: 0;
+  display: flex;
+  align-items: center;
+}
+
+.users-table .user-status-form,
+.users-table .user-status-control,
+.users-table .user-status-static {
+  width: 112px;
+  min-height: 28px;
+}
+
+.users-table .user-status-control,
+.users-table .user-status-static {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.users-table .user-status-control {
+  padding-left: 0 !important;
+  padding-right: 0;
+}
+
+.users-table .user-status-control .form-check-input {
+  flex: 0 0 auto;
+  margin: 0 !important;
+}
+
+.users-table .user-status-label {
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.users-table .user-status-static .badge {
+  white-space: nowrap;
+}
+
+.users-table .status-lock {
+  line-height: 1;
+}

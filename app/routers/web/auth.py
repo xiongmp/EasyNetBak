@@ -367,7 +367,7 @@ def mfa_verify_submit(
         return RedirectResponse(url="/login?err=auth.error.login_expired", status_code=303)
     user_id = int(payload.get("uid", 0))
     user = crud.get_user(session, user_id)
-    if not user or not user.mfa_enabled:
+    if not user or not user.is_active or not user.mfa_enabled:
         return RedirectResponse(url="/login?err=auth.error.account_unavailable", status_code=303)
     if (recovery_code or "").strip():
         if not crud.is_admin_role_code(getattr(user, "role", "")):
@@ -640,6 +640,53 @@ def upsert_user(
             edit_id=int(user_id or (result.user.id if result.user else 0)),
         )
     return RedirectResponse(url="/users?msg=message.saved", status_code=303)
+
+
+@router.post(
+    "/users/{user_id}/status",
+    summary="启用或禁用用户账号",
+    description="切换用户账号的登录状态（admin 账号不可禁用）",
+    tags=["系统设置 (System)"],
+)
+def update_user_status(
+    request: Request,
+    user_id: int,
+    is_active: str | None = Form(None),
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    csrf_protect.validate_csrf(request)
+    current = _require_permission(request, "users.update")
+    raw_status = (is_active or "").strip().lower()
+    if raw_status in {"1", "true", "on", "yes"}:
+        desired_active = True
+    elif raw_status in {"", "0", "false", "off", "no"}:
+        desired_active = False
+    else:
+        return RedirectResponse(url="/users?err=error.users.invalid_status", status_code=303)
+
+    try:
+        target = identity_service.set_user_active(
+            session,
+            actor_user_id=int(current.id),
+            user_id=user_id,
+            is_active=desired_active,
+        )
+    except identity_service.ServiceError as exc:
+        error_key = exc.message_key or exc.message
+        return RedirectResponse(url=f"/users?err={quote(error_key)}", status_code=303)
+
+    action = "ENABLE_USER" if desired_active else "DISABLE_USER"
+    _log_action(
+        request,
+        session,
+        action,
+        "user",
+        user_id,
+        f"Username: {target.username}, Active: {desired_active}",
+    )
+    message_key = "message.user_enabled" if desired_active else "message.user_disabled"
+    return RedirectResponse(url=f"/users?msg={message_key}", status_code=303)
 
 
 @router.post("/users/{user_id}/delete", summary="删除用户", description="删除指定用户（admin不可删除）", tags=["系统设置 (System)"])

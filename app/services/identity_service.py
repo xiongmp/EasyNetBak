@@ -395,3 +395,42 @@ def delete_user(session: Session, *, actor_user_id: int, user_id: int):
     username = user.username if user else f"ID: {user_id}"
     crud.delete_user(session, user_id)
     return username
+
+
+def set_user_active(
+    session: Session,
+    *,
+    actor_user_id: int,
+    user_id: int,
+    is_active: bool,
+):
+    target = crud.get_user(session, int(user_id))
+    if target is None:
+        raise ServiceError(
+            "用户不存在",
+            code="USER_NOT_FOUND",
+            status_code=404,
+            message_key="error.users.not_found",
+        )
+    if target.username == "admin" and not is_active:
+        raise ServiceError(
+            "admin 用户不可禁用",
+            code="USER_DISABLE_ADMIN_FORBIDDEN",
+            message_key="error.users.admin_cannot_be_disabled",
+        )
+    if int(actor_user_id) == int(user_id) and not is_active:
+        raise ServiceError(
+            "不能禁用当前登录用户",
+            code="USER_DISABLE_SELF_FORBIDDEN",
+            message_key="error.users.self_cannot_be_disabled",
+        )
+
+    updated = crud.update_user(session, int(user_id), is_active=is_active)
+    if updated is None:
+        raise ServiceError(
+            "用户不存在",
+            code="USER_NOT_FOUND",
+            status_code=404,
+            message_key="error.users.not_found",
+        )
+    return updated

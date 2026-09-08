@@ -17,6 +17,7 @@ class User(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     username: str = Field(index=True)
     role: str = "admin"
+    is_active: bool = Field(default=True, index=True)
     group_access_type: str = Field(default="all")  # all, specific
     allowed_group_ids: Optional[str] = None  # Comma separated IDs, e.g. "1,2,5". Special value "-1" for Ungrouped.
     password_hash: str
