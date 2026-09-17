@@ -32,12 +32,13 @@ from app.routers.support import (
     get_remote_ip,
     get_user_allowed_group_ids,
     has_permission,
+    validate_csrf_request,
 )
 from app.routers.web_context import _layout_context, templates
 from app.schemas.inputs import BaseListQueryInput, DeviceListQueryInput
 from app.celery_tasks import bulk_reachability_task
 from app.services.auth import create_webshell_token, decode_session_token, decode_webshell_token
-from app.services import backup_service, device_service, identity_service
+from app.services import backup_service, device_service, identity_service, webshell_session_service
 
 
 router = APIRouter(tags=["设备管理 (Devices)"])
@@ -108,10 +109,16 @@ async def _connect_ssh_with_legacy_fallback(
         return conn, True
 
 
+def _is_user_active(user_id: int) -> bool:
+    with session_scope() as session:
+        user = identity_service.get_user(session, user_id)
+        return bool(user and user.is_active)
+
+
 def _load_webshell_context(user_id: int, device_id: int) -> dict[str, Any] | None:
     with session_scope() as session:
         user = identity_service.get_user(session, user_id)
-        if not user:
+        if not user or not user.is_active:
             return None
         perms = identity_service.get_effective_permission_codes(user)
         if "devices.webshell" not in perms or "devices.view" not in perms:
@@ -186,8 +193,9 @@ def device_webshell_open(
     device_id: int,
     session: Session = Depends(get_session),
     csrf_protect: CsrfProtect = Depends(),
+    csrf_token: str = Form(""),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     user = _require_permission(request, "devices.webshell")
     allowed_ids = get_user_allowed_group_ids(user, session=session)
@@ -212,8 +220,9 @@ def device_webshell_token(
     device_id: int,
     session: Session = Depends(get_session),
     csrf_protect: CsrfProtect = Depends(),
+    csrf_token: str = Form(""),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     user = _require_permission(request, "devices.webshell")
     allowed_ids = get_user_allowed_group_ids(user, session=session)
@@ -298,6 +307,10 @@ async def device_webshell(websocket: WebSocket, device_id: int):
             pass
         return
 
+    if not await run_in_threadpool(_is_user_active, user_id):
+        await websocket.close(code=4403)
+        return
+
     username = context.get("username")
     if not username:
         await send_error("webshell.error.credentials_missing")
@@ -309,8 +322,49 @@ async def device_webshell(websocket: WebSocket, device_id: int):
     writer = None
     process = None
     conn = None
+    webshell_connection = await webshell_session_service.webshell_connection_manager.register(
+        user_id,
+        websocket,
+    )
+    revocation_task = asyncio.create_task(
+        webshell_connection.revoked.wait(),
+        name=f"webshell-revocation:{webshell_connection.connection_id}",
+    )
+
+    async def close_device_resources():
+        if process:
+            try:
+                process.kill()
+            except Exception:
+                pass
+        if conn:
+            try:
+                conn.close()
+                await conn.wait_closed()
+            except Exception:
+                pass
+        if writer:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def unregister_webshell_connection():
+        if not revocation_task.done():
+            revocation_task.cancel()
+        try:
+            await revocation_task
+        except asyncio.CancelledError:
+            pass
+        await webshell_session_service.webshell_connection_manager.unregister(
+            webshell_connection.connection_id,
+        )
 
     try:
+        if webshell_connection.revoked.is_set():
+            await close_device_resources()
+            await unregister_webshell_connection()
+            return
         await send_status(
             "webshell.status.connecting",
             {"target": f"{context.get('host')}:{context.get('port')}"},
@@ -338,6 +392,10 @@ async def device_webshell(websocket: WebSocket, device_id: int):
             )
             reader = process.stdout
             writer = process.stdin
+        if webshell_connection.revoked.is_set():
+            await close_device_resources()
+            await unregister_webshell_connection()
+            return
         await send_status("webshell.status.connected")
 
         started_at = datetime.utcnow()
@@ -390,8 +448,11 @@ async def device_webshell(websocket: WebSocket, device_id: int):
                 pass
 
     except Exception as exc:
-        await send_error("webshell.error.connection_failed", {"error": str(exc)})
-        await websocket.close()
+        await close_device_resources()
+        await unregister_webshell_connection()
+        if not webshell_connection.revoked.is_set():
+            await send_error("webshell.error.connection_failed", {"error": str(exc)})
+            await websocket.close()
         return
 
     telnet_login_state = {"step": 0, "buffer": ""} # 0: user, 1: pass, 2: done
@@ -442,6 +503,9 @@ async def device_webshell(websocket: WebSocket, device_id: int):
     async def ws_to_device():
         while True:
             message = await websocket.receive_text()
+            if not await run_in_threadpool(_is_user_active, user_id):
+                await websocket.close(code=4403)
+                return
             payload = json.loads(message)
             msg_type = payload.get("type")
             if msg_type == "input":
@@ -460,7 +524,7 @@ async def device_webshell(websocket: WebSocket, device_id: int):
             output_tasks.append(asyncio.create_task(pump_output(process.stderr)))
         input_task = asyncio.create_task(ws_to_device())
         done, pending = await asyncio.wait(
-            output_tasks + [input_task],
+            output_tasks + [input_task, revocation_task],
             return_when=asyncio.FIRST_COMPLETED,
         )
         for task in done:
@@ -477,16 +541,8 @@ async def device_webshell(websocket: WebSocket, device_id: int):
     finally:
         for task in output_tasks:
             task.cancel()
-        if process:
-            process.kill()
-        if conn:
-            conn.close()
-            await conn.wait_closed()
-        if writer:
-            try:
-                writer.close()
-            except Exception:
-                pass
+        await unregister_webshell_connection()
+        await close_device_resources()
         try:
             duration = ""
             total_sec = 0
@@ -578,10 +634,12 @@ def devices_page(request: Request, csrf_protect: CsrfProtect = Depends(), sessio
 @router.post("/devices/bulk_backup", summary="批量触发备份", description="异步触发多个设备的备份任务")
 def bulk_backup(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     device_ids: str = Form(""),
     mode: str = Form("selected"),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     _require_permission(request, "devices.backup")
     requested_ids = [int(x) for x in (device_ids or "").split(",") if x.strip().isdigit()]
@@ -613,7 +671,13 @@ def bulk_backup(
 
 
 @router.post("/devices/bulk_delete", summary="批量删除设备", description="批量删除选中的网络设备")
-def bulk_delete_devices(request: Request, session: Session = Depends(get_session), device_ids: str = Form("")):
+def bulk_delete_devices(
+    request: Request,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    device_ids: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     user = _require_permission(request, "devices.delete")
     allowed_ids = get_user_allowed_group_ids(user, session=session)
     ids = [int(x) for x in (device_ids or "").split(",") if x.strip().isdigit()]
@@ -640,11 +704,13 @@ def bulk_delete_devices(request: Request, session: Session = Depends(get_session
 @router.post("/devices/bulk_update", summary="批量更新设备", description="批量更新多个设备的基本属性或分组")
 def bulk_update_devices(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     device_ids: str = Form(""),
     field: str = Form(""),
     value: str = Form(""),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.update")
     ids = [int(x) for x in (device_ids or "").split(",") if x.strip().isdigit()]
     if not ids:
@@ -785,11 +851,13 @@ def export_devices_csv(request: Request, session: Session = Depends(get_session)
 @router.post("/devices/import.csv", summary="批量导入设备", description="通过CSV文件批量导入设备")
 async def import_devices_csv(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     file: UploadFile = File(...),
     mode: str = Form("insert"),
     match_by: str = Form("host_port"),
 ):
+    validate_csrf_request(request, csrf_protect)
     mode = (mode or "insert").strip()
     if mode not in {"insert", "upsert"}:
         mode = "insert"
@@ -854,6 +922,7 @@ async def import_devices_csv(
 def create_device(
     request: Request,
     background: BackgroundTasks,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     name: str = Form(...),
     host: str = Form(...),
@@ -865,6 +934,7 @@ def create_device(
     credential_id: int = Form(...),
     default_template_id: int = Form(0),
 ):
+    validate_csrf_request(request, csrf_protect)
     user = _require_permission(request, "devices.create")
     allowed_group_ids = get_user_allowed_group_ids(user, session=session)
     try:
@@ -904,7 +974,14 @@ def create_device(
 
 
 @router.post("/devices/{device_id}/delete", summary="删除设备", description="删除指定的网络设备")
-def delete_device(request: Request, device_id: int, session: Session = Depends(get_session)):
+def delete_device(
+    request: Request,
+    device_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     user = _require_permission(request, "devices.delete")
     allowed_ids = get_user_allowed_group_ids(user, session=session)
 
@@ -921,7 +998,12 @@ def delete_device(request: Request, device_id: int, session: Session = Depends(g
 
 
 @router.get("/devices/{device_id}", summary="设备详情页面", description="查看指定设备的详细信息及历史备份记录")
-def device_detail(request: Request, device_id: int, session: Session = Depends(get_session)):
+def device_detail(
+    request: Request,
+    device_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
     _require_any_permission(
         request,
         ["devices.view", "devices.create", "devices.update", "devices.delete"],
@@ -945,14 +1027,18 @@ def device_detail(request: Request, device_id: int, session: Session = Depends(g
     except device_service.ServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message)
 
-    return templates.TemplateResponse(
+    csrf_token, signed_token = csrf_protect.generate_csrf_tokens()
+    response = templates.TemplateResponse(
         request=request,
         name="device_detail.html",
         context={
             **_layout_context(request=request, active="devices"),
+            "csrf_token": csrf_token,
             **payload,
         },
     )
+    csrf_protect.set_csrf_cookie(signed_token, response)
+    return response
 
 
 @router.post("/devices/{device_id}/update", summary="更新设备", description="修改指定设备的基本信息")
@@ -960,6 +1046,7 @@ def update_device(
     request: Request,
     device_id: int,
     background: BackgroundTasks,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     name: str = Form(...),
     host: str = Form(...),
@@ -971,6 +1058,7 @@ def update_device(
     credential_id: int = Form(...),
     default_template_id: int = Form(0),
 ):
+    validate_csrf_request(request, csrf_protect)
     user = _require_permission(request, "devices.update")
     allowed_ids = get_user_allowed_group_ids(user, session=session)
 
@@ -1010,7 +1098,14 @@ def update_device(
 
 
 @router.post("/devices/{device_id}/backup", summary="手动触发备份", description="立即触发指定设备的配置备份任务")
-def trigger_backup(request: Request, device_id: int, session: Session = Depends(get_session), template_id: int = Form(0)):
+def trigger_backup(
+    request: Request,
+    device_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    template_id: int = Form(0),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     _require_permission(request, "devices.backup")
     template_id = int(template_id) if template_id else 0

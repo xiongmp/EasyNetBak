@@ -40,6 +40,7 @@
       {% if has_permission('devices.update') %}
         <!-- 设备配置表单 -->
         <form method="post" action="/devices/{{ device.id }}/update">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
           <div class="row g-3">
             <!-- 第一行：连接信息 -->
             <div class="col-12 col-lg-3">
@@ -137,6 +138,7 @@
         <!-- 立即备份操作 -->
         <div class="bg-body-tertiary p-3 rounded-3 border border-light-subtle">
           <form method="post" action="/devices/{{ device.id }}/backup" class="row g-2 align-items-center" id="device-backup-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <div class="col-auto">
               <span class="small fw-bold text-secondary"><i class="bi bi-lightning-charge-fill text-warning me-1"></i>{{ _('template.device_detail.run_backup_now') }}:</span>
             </div>
@@ -560,7 +562,11 @@
           const fd = new FormData();
           fd.set("template_id", els.templateSelect ? String(els.templateSelect.value || "0") : "0");
           try {
-            const resp = await fetch(`/api/devices/${DEVICE_ID}/backup`, { method: "POST", body: fd });
+            const resp = await fetch(`/api/devices/${DEVICE_ID}/backup`, {
+              method: "POST",
+              body: fd,
+              headers: { "X-CSRF-Token": document.querySelector('input[name="csrf_token"]')?.value || "" },
+            });
             if (!resp.ok) {
               let detail = "";
               try {

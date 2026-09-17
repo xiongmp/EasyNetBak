@@ -100,6 +100,7 @@
             data-strength-strong="{{ _('template.profile.strength_strong') }}"
             data-password-match="{{ _('template.profile.passwords_match') }}"
             data-password-mismatch="{{ _('template.profile.passwords_do_not_match') }}"
+            data-password-min-length="{{ password_min_length }}"
           >
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
 
@@ -119,7 +120,7 @@
                 <label for="new_password">{{ _('template.profile.set_new_password') }}</label>
                 <div class="profile-password-input">
                   <i class="bi bi-key" aria-hidden="true"></i>
-                  <input name="new_password" id="new_password" type="password" class="form-control" placeholder="{{ _('template.change_password.new_password') }}" autocomplete="new-password" required minlength="5" />
+                  <input name="new_password" id="new_password" type="password" class="form-control" placeholder="{{ _('template.change_password.new_password') }}" autocomplete="new-password" required minlength="{{ password_min_length }}" />
                   <button class="profile-password-toggle" type="button" data-password-toggle="new_password" aria-label="{{ _('template.profile.password') }}">
                     <i class="bi bi-eye" aria-hidden="true"></i>
                   </button>
@@ -128,7 +129,7 @@
                   <div class="profile-strength-track" aria-hidden="true"><span id="strengthBar"></span></div>
                   <div class="profile-field-meta">
                     <span id="strengthText">{{ _('template.profile.strength') }}</span>
-                    <span>{{ _('template.profile.minimum_password_length', {'count': 5}) }}</span>
+                    <span>{{ _('template.profile.minimum_password_length', {'count': password_min_length}) }}</span>
                   </div>
                 </div>
               </div>
@@ -137,7 +138,7 @@
                 <label for="confirm_password">{{ _('template.change_password.confirm_new_password') }}</label>
                 <div class="profile-password-input">
                   <i class="bi bi-check2-circle" aria-hidden="true"></i>
-                  <input name="confirm_password" id="confirm_password" type="password" class="form-control" placeholder="{{ _('template.profile.confirm_password') }}" autocomplete="new-password" required />
+                  <input name="confirm_password" id="confirm_password" type="password" class="form-control" placeholder="{{ _('template.profile.confirm_password') }}" autocomplete="new-password" required minlength="{{ password_min_length }}" />
                   <button class="profile-password-toggle" type="button" data-password-toggle="confirm_password" aria-label="{{ _('template.profile.password') }}">
                     <i class="bi bi-eye" aria-hidden="true"></i>
                   </button>

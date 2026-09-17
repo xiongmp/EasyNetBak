@@ -188,11 +188,9 @@
                 <label class="form-label small fw-bold text-secondary">
                   <i class="bi bi-key me-1"></i>{{ _('template.users.login_password') }}
                 </label>
-                <input name="password" type="password" class="form-control" {{ 'required' if not current else '' }} />
-                {% if current %}
-                  <div class="form-text x-small mt-1">{{ _('template.users.leave_blank_to_keep_unchanged') }}</div>
-                {% else %}
-                  <div class="form-text x-small mt-1">{{ _('template.users.password') }} 8 {{ _('template.users.characters') }}</div>
+                <input name="password" type="password" class="form-control" minlength="{{ password_min_length }}" value="{{ password_mask if current else '' }}" autocomplete="new-password" {{ 'required' if not current else '' }} />
+                {% if not current %}
+                  <div class="form-text x-small mt-1">{{ _('template.users.password') }} {{ password_min_length }} {{ _('template.users.characters') }}</div>
                 {% endif %}
               </div>
               <div class="col-md-6">

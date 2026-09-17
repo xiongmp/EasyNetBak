@@ -69,6 +69,7 @@
       <div class="modal-dialog modal-lg">
         <div class="modal-content">
           <form method="post" action="/templates">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <div class="modal-header">
               <h5 class="modal-title d-flex align-items-center" id="templateModalLabel">
                 <i class="bi bi-file-earmark-code text-primary me-2" aria-hidden="true"></i>
@@ -174,6 +175,7 @@
                       {% endif %}
                       {% if can_template_delete %}
                         <form method="post" action="/templates/{{ t.id }}/delete" class="m-0 text-nowrap">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                           <button class="btn btn-sm btn-outline-danger px-2 btn-delete-ask text-nowrap" type="submit" data-confirm-key="dialog.delete.template" data-confirm-msg="{{ _('template.templates.confirm_delete_template') }}？">
                             <i class="bi bi-trash me-1"></i>{{ _('template.api_keys.delete') }}
                           </button>

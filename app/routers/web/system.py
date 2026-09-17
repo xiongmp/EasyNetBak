@@ -16,7 +16,7 @@ from app.core.time import normalize_timezone_offset, parse_timezone_offset_to_mi
 from app.db import get_session
 from app.i18n import translate
 from app.models import BackupSchedule, WebshellRecord
-from app.routers.support import _log_action, _require_any_permission, _require_permission
+from app.routers.support import _log_action, _require_any_permission, _require_permission, validate_csrf_request
 from app.routers.web_context import _layout_context, templates
 from app.schemas.inputs import AuditLogListQueryInput, BaseListQueryInput, LoginLogListQueryInput, SearchListQueryInput
 from app.scheduler import run_cleanup, sync_scheduler_from_db
@@ -175,7 +175,7 @@ def create_api_key(
     name: str = Form(...),
     expires_in_days: int = Form(0)
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     user = _require_permission(request, "api_keys.create")
 
     try:
@@ -218,9 +218,10 @@ def revoke_api_key_endpoint(
     request: Request,
     key_id: int,
     session: Session = Depends(get_session),
-    csrf_protect: CsrfProtect = Depends()
+    csrf_protect: CsrfProtect = Depends(),
+    csrf_token: str = Form(""),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "api_keys.delete")
     
     if crud.revoke_api_key(session, key_id):
@@ -233,9 +234,10 @@ def delete_api_key_endpoint(
     request: Request,
     key_id: int,
     session: Session = Depends(get_session),
-    csrf_protect: CsrfProtect = Depends()
+    csrf_protect: CsrfProtect = Depends(),
+    csrf_token: str = Form(""),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "api_keys.delete")
     
     if crud.delete_api_key(session, key_id):
@@ -279,7 +281,7 @@ def update_settings(
     audit_log_retention_days: str = Form("180"),
     login_log_retention_days: str = Form("180"),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "settings.update")
     settings_payload = settings_service.save_system_settings(
         session,
@@ -312,6 +314,7 @@ def update_settings(
 @router.post("/settings/test-s3", summary="测试S3连通性", description="验证S3存储配置是否可用")
 def api_test_s3(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     s3_endpoint: str = Form(""),
     s3_region: str = Form(""),
@@ -319,6 +322,7 @@ def api_test_s3(
     s3_secret_key: str = Form(""),
     s3_bucket: str = Form(""),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "storage_settings.update")
     
     # 如果 secret_key 为空或为纯星号掩码，尝试从数据库获取
@@ -344,6 +348,7 @@ def api_test_s3(
 @router.post("/settings/test-ftp", summary="测试FTP连通性", description="验证FTP存储配置是否可用")
 def api_test_ftp(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     ftp_host: str = Form(""),
     ftp_port: str = Form("21"),
@@ -354,6 +359,7 @@ def api_test_ftp(
     ftp_timeout: str = Form("15"),
     ftp_encoding: str = Form("utf-8"),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "storage_settings.update")
 
     if not ftp_password or (set(ftp_password) == {'*'}):
@@ -551,7 +557,7 @@ async def save_notification_channel(
     timeout: int = Form(10),
     allow_private: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         normalized_smtp_port = max(1, min(int(smtp_port or 25), 65535))
@@ -608,7 +614,7 @@ async def test_notification_channel(
     timeout: str = Form("10"),
     allow_private: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         normalized_port = max(1, min(int(smtp_port or 25), 65535))
@@ -681,7 +687,7 @@ async def set_notification_channel_enabled(
     session: Session = Depends(get_session),
     enabled: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         item = notification_routing_service.set_channel_enabled(session, channel_id, enabled in {"1", "on"})
@@ -703,7 +709,7 @@ async def delete_notification_channel(
     # so fastapi-csrf-protect reads the submitted token instead of treating the
     # raw multipart boundary as JSON.
     await request.form()
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         notification_routing_service.delete_channel(session, channel_id)
@@ -728,7 +734,7 @@ async def save_notification_template(
     body_template: str = Form(""),
     content_type: str = Form("html"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         item = notification_routing_service.save_template(
@@ -757,7 +763,7 @@ async def set_notification_template_enabled(
     session: Session = Depends(get_session),
     enabled: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         item = notification_routing_service.set_template_enabled(session, template_id, enabled in {"1", "on"})
@@ -775,7 +781,7 @@ async def delete_notification_template(
     session: Session = Depends(get_session),
 ):
     await request.form()
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         notification_routing_service.delete_template(session, template_id)
@@ -795,7 +801,7 @@ async def preview_notification_template(
     locale: str = Form("zh-CN"),
     event_type: str = Form("*"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         return {
@@ -837,7 +843,7 @@ async def save_notification_policy(
     template_id: int = Form(...),
     stop_processing: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         item = notification_routing_service.save_policy(
@@ -869,7 +875,7 @@ async def set_notification_policy_enabled(
     session: Session = Depends(get_session),
     enabled: str = Form("0"),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         item = notification_routing_service.set_policy_enabled(session, policy_id, enabled in {"1", "on"})
@@ -887,7 +893,7 @@ async def delete_notification_policy(
     session: Session = Depends(get_session),
 ):
     await request.form()
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "notifications.update")
     try:
         notification_routing_service.delete_policy(session, policy_id)
@@ -907,7 +913,7 @@ async def simulate_notification_policy_routes(
     platform: str = Form(""),
     failure_type: str = Form(""),
 ):
-    await csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_any_permission(request, ["notifications.view", "notifications.update"])
     try:
         result = notification_routing_service.simulate_policy_routes(
@@ -1005,7 +1011,7 @@ def update_storage_settings(
     ftp_timeout: str = Form("15"),
     ftp_encoding: str = Form("utf-8"),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "storage_settings.update")
 
     try:
@@ -1065,11 +1071,13 @@ def update_storage_settings(
 @router.post("/settings/schedule", summary="更新调度配置", description="修改任务调度相关参数")
 def legacy_update_schedule(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     schedule_enabled: str = Form("0"),
     backup_crontab: str = Form("0 2 * * *"),
     timezone_offset: str = Form(settings.timezone_offset),
 ):
+    validate_csrf_request(request, csrf_protect)
     # 废弃兼容入口：当前界面已切换到“定时任务”多任务管理页。
     # 这里暂时保留给旧版本调用方使用，待确认无人访问后再删除。
     _require_permission(request, "settings.update")

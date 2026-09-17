@@ -6,12 +6,13 @@ from app import crud
 
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi_csrf_protect import CsrfProtect
 from pydantic import BaseModel
 from sqlmodel import Session
 
 from app.db import get_session
 from app.i18n import translate
-from app.routers.support import _current_user, _log_action, _require_any_permission, _require_permission, get_user_allowed_group_ids
+from app.routers.support import _current_user, _log_action, _require_any_permission, _require_permission, get_user_allowed_group_ids, validate_csrf_request
 from app.scheduler import resolve_schedule_device_ids, sync_scheduler_from_db
 from app.services import backup_service, schedule_service, task_event_bus_service, task_orchestration_service
 
@@ -24,7 +25,13 @@ class ScheduleRunSelectionRequest(BaseModel):
 
 
 @router.post("/api/schedules/{schedule_id}/run", summary="手动触发任务", description="立即执行指定的定时任务")
-def api_run_schedule(request: Request, schedule_id: int, session: Session = Depends(get_session)):
+def api_run_schedule(
+    request: Request,
+    schedule_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "schedules.update")
     _require_permission(request, "devices.backup")
     schedule = crud.get_schedule(session, int(schedule_id))
@@ -71,7 +78,13 @@ def api_run_schedule(request: Request, schedule_id: int, session: Session = Depe
 
 
 @router.post("/api/schedules/{schedule_id}/toggle", summary="启停定时任务", description="启用或禁用指定的定时任务")
-def api_toggle_schedule(request: Request, schedule_id: int, session: Session = Depends(get_session)):
+def api_toggle_schedule(
+    request: Request,
+    schedule_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "schedules.update")
     try:
         new_status = schedule_service.toggle_schedule(session, schedule_id)
@@ -112,7 +125,13 @@ def api_schedule_stats_runs(request: Request, schedule_id: int, session: Session
 
 
 @router.post("/api/schedules/runs/{run_id}/terminate", summary="终止未运行任务", description="仅终止指定运行中尚未开始执行的子任务")
-def api_terminate_schedule_run(request: Request, run_id: UUID, session: Session = Depends(get_session)):
+def api_terminate_schedule_run(
+    request: Request,
+    run_id: UUID,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "schedules.update")
     try:
         result = task_orchestration_service.terminate_schedule_run(
@@ -153,8 +172,10 @@ def api_terminate_selected_schedule_run(
     request: Request,
     run_id: UUID,
     payload: ScheduleRunSelectionRequest,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "schedules.update")
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
     try:
@@ -199,7 +220,13 @@ def api_terminate_selected_schedule_run(
 
 
 @router.post("/api/schedules/runs/{run_id}/retry", summary="重试运行任务", description="重试指定运行中未成功的设备任务，并创建新的运行批次")
-def api_retry_schedule_run(request: Request, run_id: UUID, session: Session = Depends(get_session)):
+def api_retry_schedule_run(
+    request: Request,
+    run_id: UUID,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.backup")
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
     try:
@@ -242,8 +269,10 @@ def api_retry_selected_schedule_run(
     request: Request,
     run_id: UUID,
     payload: ScheduleRunSelectionRequest,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.backup")
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
     try:
@@ -326,7 +355,13 @@ def api_schedule_target_devices(
 
 
 @router.post("/api/schedules/preview", summary="预览任务目标", description="预览定时任务将会备份的设备列表")
-def api_schedule_preview(request: Request, targets: str = Form(""), session: Session = Depends(get_session)):
+def api_schedule_preview(
+    request: Request,
+    targets: str = Form(""),
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_any_permission(request, ["schedules.create", "schedules.update"])
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
     return schedule_service.preview_schedule_targets(

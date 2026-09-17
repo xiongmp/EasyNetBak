@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi_csrf_protect import CsrfProtect
 from sqlmodel import Session
 from sqlmodel import select
 
@@ -9,7 +10,7 @@ from app.celery_tasks import bulk_reachability_task
 from app.db import get_session
 from app.i18n import translate
 from app.models import Device
-from app.routers.support import _current_user, _log_action, _require_permission, get_user_allowed_group_ids
+from app.routers.support import _current_user, _log_action, _require_permission, get_user_allowed_group_ids, validate_csrf_request
 from app.routers.web_context import _dt_local_str
 from app.services import backup_service, device_service
 from celery.result import AsyncResult
@@ -42,7 +43,14 @@ def get_device_copy_data(request: Request, device_id: int, session: Session = De
 
 
 @router.post("/api/devices/{device_id}/backup", summary="手动触发备份(API)", description="通过API触发指定设备的配置备份")
-def api_trigger_backup(request: Request, device_id: int, template_id: int = Form(0), session: Session = Depends(get_session)):
+def api_trigger_backup(
+    request: Request,
+    device_id: int,
+    template_id: int = Form(0),
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     _require_permission(request, "devices.backup")
     template_id = int(template_id) if template_id else 0
@@ -85,10 +93,12 @@ def api_trigger_backup(request: Request, device_id: int, template_id: int = Form
 @router.post("/api/devices/bulk_backup", summary="批量备份(API)", description="通过API触发多个设备的配置备份")
 def api_bulk_backup(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     device_ids: str = Form(""),
     mode: str = Form("selected"),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.view")
     _require_permission(request, "devices.backup")
     requested_ids = [int(value) for value in (device_ids or "").split(",") if value.strip().isdigit()]
@@ -125,6 +135,7 @@ def api_bulk_backup(
 @router.post("/api/devices/bulk_reachability", summary="批量测试连通性", description="异步批量测试多个设备的连通状态")
 def api_bulk_reachability(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     device_ids: str = Form(""),
     q: str = Form(""),
@@ -133,6 +144,7 @@ def api_bulk_reachability(
     group_id: int = Form(0),
     status: str = Form(""),
 ):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "devices.update")
     offset_minutes = int(getattr(request.state, "tz_offset_minutes", 0))
     ids = [int(value) for value in (device_ids or "").split(",") if value.strip().isdigit()]

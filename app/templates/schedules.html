@@ -19,6 +19,7 @@
       <div class="modal-dialog modal-xl modal-dialog-centered">
         <div class="modal-content shadow-lg border-0">
           <form method="post" action="/schedules">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <input type="hidden" name="schedule_id" value="{{ current.id if current else 0 }}" />
 
             <div class="modal-header bg-body-tertiary border-bottom-0 py-3">
@@ -284,6 +285,7 @@
 
                     {% if can_schedule_delete %}
                       <form method="post" action="/schedules/{{ s.id }}/delete" class="m-0 d-inline text-nowrap">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                         <button class="btn btn-sm btn-outline-danger px-2 btn-delete-ask text-nowrap" type="submit" data-confirm-key="dialog.delete.schedule" data-confirm-msg="{{ _('template.schedules.confirm_delete_schedules') }}？">
                           <i class="bi bi-trash me-1"></i>{{ _('template.api_keys.delete') }}
                         </button>

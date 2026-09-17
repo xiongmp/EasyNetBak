@@ -9,13 +9,14 @@ window.NB.ready(function initProfilePage() {
   const strengthBar = document.getElementById('strengthBar');
   const strengthText = document.getElementById('strengthText');
   const matchFeedback = document.getElementById('matchFeedback');
+  const minimumPasswordLength = Number.parseInt(form.dataset.passwordMinLength || '8', 10);
 
   function updateStrength() {
     const password = newPassword.value;
     let strength = 0;
 
-    if (password.length >= 5) strength += 20;
-    if (password.length >= 8) strength += 20;
+    if (password.length >= minimumPasswordLength) strength += 20;
+    if (password.length >= minimumPasswordLength + 4) strength += 20;
     if (/[A-Z]/.test(password)) strength += 20;
     if (/[0-9]/.test(password)) strength += 20;
     if (/[^A-Za-z0-9]/.test(password)) strength += 20;

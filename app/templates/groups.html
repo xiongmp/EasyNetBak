@@ -88,6 +88,7 @@
                       {% endif %}
                       {% if can_group_delete %}
                         <form method="post" action="/groups/{{ g.id }}/delete" class="m-0 text-nowrap">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                           <button class="btn btn-sm btn-outline-danger px-2 btn-delete-ask text-nowrap" type="submit" data-confirm-key="dialog.delete.group" data-confirm-msg="{{ _('template.groups.confirm_delete_group') }}？" title="{{ _('audit.action.DELETE_GROUP') }}">
                             <i class="bi bi-trash me-1"></i>{{ _('template.api_keys.delete') }}
                           </button>
@@ -115,6 +116,7 @@
       <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content shadow-lg border-0">
           <form method="post" action="/groups">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <input type="hidden" name="group_id" id="modalGroupId" value="0">
             <div class="modal-header bg-body-tertiary border-bottom-0 py-3">
               <h5 class="modal-title d-flex align-items-center">

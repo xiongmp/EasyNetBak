@@ -4,6 +4,7 @@ import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi_csrf_protect import CsrfProtect
 from pydantic import BaseModel
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
@@ -12,7 +13,7 @@ from app import crud
 from app.db import engine, get_session
 from app.core.settings import settings
 from app.i18n import translate
-from app.routers.support import _current_user, _log_action, _require_permission, get_remote_ip, get_user_allowed_group_ids, has_permission
+from app.routers.support import _current_user, _log_action, _require_permission, get_remote_ip, get_user_allowed_group_ids, has_permission, validate_csrf_request
 from app.services import backup_service, request_context_service, task_event_bus_service, task_orchestration_service, task_realtime_service
 from app.services.auth import decode_session_token
 
@@ -451,7 +452,14 @@ def api_tasks_backups(request: Request, ids: str = "", limit: int = 20, session:
 
 
 @router.post("/api/tasks/backups/query", summary="按追踪标识获取备份任务", description="根据批次 Run ID 或单条 Backup ID 查询备份任务")
-def api_tasks_backups_query(request: Request, payload: BackupBatchQueryRequest, session: Session = Depends(get_session)):
+def api_tasks_backups_query(
+    request: Request,
+    payload: BackupBatchQueryRequest,
+    session: Session = Depends(get_session),
+):
+    # This endpoint only reads task state.  It is intentionally not CSRF
+    # protected so the shared task-panel fallback can poll from pages that do
+    # not render a form token.  State-changing task commands remain protected.
     _require_permission(request, "backups.view")
     offset_minutes = int(getattr(request.state, "tz_offset_minutes", 0))
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
@@ -704,7 +712,13 @@ def api_backup_diff(
 
 
 @router.post("/api/backups/{backup_id}/delete", summary="删除备份记录", description="删除指定的设备备份记录")
-def api_delete_backup(request: Request, backup_id: UUID, session: Session = Depends(get_session)):
+def api_delete_backup(
+    request: Request,
+    backup_id: UUID,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "backups.delete")
     allowed_group_ids = get_user_allowed_group_ids(_current_user(request), session=session)
     try:

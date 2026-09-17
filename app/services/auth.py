@@ -12,6 +12,9 @@ from urllib.parse import quote
 from app.core.settings import settings
 
 
+PASSWORD_MIN_LENGTH = 8
+
+
 def hash_password(password: str, *, iterations: int = 200_000) -> str:
     salt = secrets.token_bytes(16)
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)

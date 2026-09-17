@@ -5,6 +5,7 @@
 {% set html_class = "page-schedule-stats-html" %}
 
 {% block content %}
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
   <div class="stats-layout">
     <!-- 顶部综合信息栏 -->
     <div class="top-section">

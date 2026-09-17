@@ -4,6 +4,7 @@ import csv
 import io
 from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi_csrf_protect import CsrfProtect
 from fastapi.responses import RedirectResponse, Response
 from sqlmodel import Session, select
 
@@ -11,7 +12,7 @@ from app import crud
 from app.db import get_session
 from app.models import Credential
 from app.platforms import DEFAULT_COMMANDS, PLATFORMS
-from app.routers.support import _log_action, _require_any_permission, _require_permission
+from app.routers.support import _log_action, _require_any_permission, _require_permission, validate_csrf_request
 from app.routers.web_context import _layout_context, templates
 from app.schemas.inputs import BaseListQueryInput, EditableListQueryInput
 from app.services import pagination_service, resource_service
@@ -21,7 +22,11 @@ router = APIRouter(tags=["资源管理 (Resources)"])
 
 
 @router.get("/credentials", summary="凭据管理页面", description="查看设备登录凭据列表")
-def credentials_page(request: Request, session: Session = Depends(get_session)):
+def credentials_page(
+    request: Request,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
     _require_any_permission(
         request,
         ["credentials.view", "credentials.create", "credentials.update", "credentials.delete"],
@@ -52,11 +57,13 @@ def credentials_page(request: Request, session: Session = Depends(get_session)):
         limit_explicit=pagination_params.limit_explicit,
     )
 
-    return templates.TemplateResponse(
+    csrf_token, signed_token = csrf_protect.generate_csrf_tokens()
+    response = templates.TemplateResponse(
         request=request,
         name="credentials.html",
         context={
             **_layout_context(request=request, active="credentials"), 
+            "csrf_token": csrf_token,
             "items": items, 
             "usage": usage, 
             "current": current,
@@ -64,11 +71,14 @@ def credentials_page(request: Request, session: Session = Depends(get_session)):
             "pagination_base": pagination_base,
         },
     )
+    csrf_protect.set_csrf_cookie(signed_token, response)
+    return response
 
 
 @router.post("/credentials", summary="创建或更新凭据", description="新增或修改登录凭据信息")
 def create_credential(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     credential_id: int = Form(0),
     name: str = Form(...),
@@ -77,6 +87,7 @@ def create_credential(
     enable_password: str = Form(""),
     remarks: str = Form(""),
 ):
+    validate_csrf_request(request, csrf_protect)
     if credential_id and int(credential_id) > 0:
         _require_permission(request, "credentials.update")
     else:
@@ -113,7 +124,14 @@ def create_credential(
 
 
 @router.post("/credentials/{credential_id}/delete", summary="删除凭据", description="删除指定的登录凭据")
-def delete_credential(request: Request, credential_id: int, session: Session = Depends(get_session)):
+def delete_credential(
+    request: Request,
+    credential_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "credentials.delete")
     try:
         cred = resource_service.delete_credential(session, credential_id)
@@ -141,10 +159,12 @@ def download_credential_import_template(request: Request):
 @router.post("/credentials/import.csv", summary="导入凭据", description="通过CSV批量导入登录凭据")
 async def import_credentials_csv(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     file: UploadFile = File(...),
     mode: str = Form("insert"),
 ):
+    validate_csrf_request(request, csrf_protect)
     mode = (mode or "insert").strip()
     if mode not in {"insert", "upsert"}:
         mode = "insert"
@@ -237,7 +257,11 @@ async def import_credentials_csv(
 
 
 @router.get("/groups", summary="设备组页面", description="查看设备分组列表")
-def groups_page(request: Request, session: Session = Depends(get_session)):
+def groups_page(
+    request: Request,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
     _require_any_permission(request, ["groups.view", "groups.create", "groups.update", "groups.delete"])
     
     # 获取全部分组树
@@ -254,25 +278,31 @@ def groups_page(request: Request, session: Session = Depends(get_session)):
     
     usage = {g["id"]: crud.group_usage_count(session, g["id"]) for g in flat_items if g.get("id")}
 
-    return templates.TemplateResponse(
+    csrf_token, signed_token = csrf_protect.generate_csrf_tokens()
+    response = templates.TemplateResponse(
         request=request,
         name="groups.html",
         context={
             **_layout_context(request=request, active="groups"), 
+            "csrf_token": csrf_token,
             "items": flat_items, 
             "usage": usage,
         },
     )
+    csrf_protect.set_csrf_cookie(signed_token, response)
+    return response
 
 
 @router.post("/groups", summary="创建或更新设备组", description="新增或修改设备分组")
 def create_group(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     group_id: int = Form(0),
     name: str = Form(...),
     parent_id: int = Form(0),
 ):
+    validate_csrf_request(request, csrf_protect)
     if group_id and int(group_id) > 0:
         _require_permission(request, "groups.update")
     else:
@@ -298,7 +328,14 @@ def create_group(
 
 
 @router.post("/groups/{group_id}/delete", summary="删除设备组", description="删除指定的设备分组")
-def delete_group(request: Request, group_id: int, session: Session = Depends(get_session)):
+def delete_group(
+    request: Request,
+    group_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     try:
         _require_permission(request, "groups.delete")
         try:
@@ -323,7 +360,11 @@ def delete_group(request: Request, group_id: int, session: Session = Depends(get
 
 
 @router.get("/templates", summary="备份模板页面", description="查看设备备份模板列表")
-def templates_page(request: Request, session: Session = Depends(get_session)):
+def templates_page(
+    request: Request,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+):
     _require_any_permission(
         request,
         ["templates.view", "templates.create", "templates.update", "templates.delete"],
@@ -354,11 +395,13 @@ def templates_page(request: Request, session: Session = Depends(get_session)):
     )
 
     default_platforms = PLATFORMS
-    return templates.TemplateResponse(
+    csrf_token, signed_token = csrf_protect.generate_csrf_tokens()
+    response = templates.TemplateResponse(
         request=request,
         name="templates.html",
         context={
             **_layout_context(request=request, active="templates"),
+            "csrf_token": csrf_token,
             "items": items,
             "default_commands": DEFAULT_COMMANDS,
             "default_platforms": default_platforms,
@@ -367,17 +410,21 @@ def templates_page(request: Request, session: Session = Depends(get_session)):
             "pagination_base": pagination_base,
         },
     )
+    csrf_protect.set_csrf_cookie(signed_token, response)
+    return response
 
 
 @router.post("/templates", summary="创建或更新模板", description="新增或修改备份模板规则")
 def create_template(
     request: Request,
+    csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
     template_id: int = Form(0),
     name: str = Form(...),
     platform: str = Form(...),
     commands: str = Form(""),
 ):
+    validate_csrf_request(request, csrf_protect)
     if template_id and int(template_id) > 0:
         _require_permission(request, "templates.update")
     else:
@@ -410,7 +457,14 @@ def create_template(
 
 
 @router.post("/templates/{template_id}/delete", summary="删除模板", description="删除指定的备份模板")
-def delete_template(request: Request, template_id: int, session: Session = Depends(get_session)):
+def delete_template(
+    request: Request,
+    template_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "templates.delete")
     try:
         tpl = resource_service.delete_template(session, template_id)

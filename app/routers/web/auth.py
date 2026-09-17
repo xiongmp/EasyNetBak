@@ -18,14 +18,22 @@ from app import crud
 from app.models import User
 from app.core.settings import settings
 from app.db import get_session
-from app.routers.support import _current_user, _log_action, _require_any_permission, _require_permission, get_remote_ip
+from app.routers.support import (
+    _current_user,
+    _log_action,
+    _require_any_permission,
+    _require_permission,
+    get_remote_ip,
+    validate_csrf_request,
+)
 from app.routers.web_context import _layout_context, templates
 from app.schemas.inputs import EditableListQueryInput
-from app.services import identity_service
+from app.services import identity_service, webshell_session_service
 from app.i18n import translate
 from app.i18n.middleware import set_locale_cookie
 from app.i18n.validators import validate_locale
 from app.services.auth import (
+    PASSWORD_MIN_LENGTH,
     build_mfa_uri,
     create_session_token,
     generate_mfa_secret,
@@ -137,6 +145,7 @@ def _users_page_response(
         context={
             **_layout_context(request=request, active="users"), 
             "csrf_token": csrf_token,
+            "password_min_length": PASSWORD_MIN_LENGTH,
             **payload,
             "recovery_codes": recovery_codes or [],
         },
@@ -175,7 +184,7 @@ def login_submit(
     password: str = Form(...),
     next: str = Form("/dashboard"),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     ip_address = get_remote_ip(request)
     user_agent = request.headers.get("user-agent")
     require_mfa_setup = False
@@ -297,7 +306,7 @@ def mfa_setup_submit(
     mfa_sig: str = Form(""),
     mfa_code: str = Form(""),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     user = _current_user(request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
@@ -360,7 +369,7 @@ def mfa_verify_submit(
     recovery_code: str = Form(""),
     next: str = Form("/dashboard"),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     token = request.cookies.get(_PENDING_2FA_COOKIE, "")
     payload = _decode_pending_token(token)
     if not payload:
@@ -444,6 +453,7 @@ def change_password_page(request: Request, csrf_protect: CsrfProtect = Depends()
             **_layout_context(request=request, active=""),
             "err": request.query_params.get("err") or "",
             "csrf_token": csrf_token,
+            "password_min_length": PASSWORD_MIN_LENGTH,
         },
     )
     csrf_protect.set_csrf_cookie(signed_token, response)
@@ -458,7 +468,7 @@ def change_password_submit(
     new_password: str = Form(...),
     confirm_password: str = Form(...),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     user = _current_user(request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
@@ -466,7 +476,7 @@ def change_password_submit(
     if new_password != confirm_password:
         return RedirectResponse(url="/change-password?err=error.profile.password_mismatch", status_code=303)
     
-    if len(new_password) < 5:
+    if len(new_password) < PASSWORD_MIN_LENGTH:
         return RedirectResponse(url="/change-password?err=error.profile.password_too_short", status_code=303)
 
     # 更新用户密码并重置过期标志
@@ -499,6 +509,7 @@ def profile_page(request: Request, csrf_protect: CsrfProtect = Depends()):
             "msg": request.query_params.get("msg") or "",
             "err": request.query_params.get("err") or "",
             "csrf_token": csrf_token,
+            "password_min_length": PASSWORD_MIN_LENGTH,
         },
     )
     csrf_protect.set_csrf_cookie(signed_token, response)
@@ -512,7 +523,7 @@ def profile_update_locale(
     csrf_protect: CsrfProtect = Depends(),
     locale: str = Form(...),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     user = _current_user(request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
@@ -535,7 +546,7 @@ def profile_change_password(
     new_password: str = Form(...),
     confirm_password: str = Form(...),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     user = _current_user(request)
     if user is None:
         return RedirectResponse(url="/login", status_code=303)
@@ -543,7 +554,7 @@ def profile_change_password(
     if new_password != confirm_password:
         return RedirectResponse(url="/profile?err=error.profile.password_mismatch", status_code=303)
     
-    if len(new_password) < 5:
+    if len(new_password) < PASSWORD_MIN_LENGTH:
         return RedirectResponse(url="/profile?err=error.profile.password_too_short", status_code=303)
 
     # 验证旧密码
@@ -596,7 +607,7 @@ def upsert_user(
     recovery_codes_enabled: str | None = Form(None),
     enable_watermark: str | None = Form(None),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     if user_id and int(user_id) > 0:
         _require_permission(request, "users.update")
     else:
@@ -623,7 +634,8 @@ def upsert_user(
             enable_watermark=watermark_enabled,
         )
     except identity_service.ServiceError as exc:
-        return RedirectResponse(url=f"/users?err={str(exc.message)}", status_code=303)
+        error_key = exc.message_key or exc.message
+        return RedirectResponse(url=f"/users?err={error_key}", status_code=303)
 
     details = f"Username: {username}, Role: {role}, Access: {group_access_type}"
     if user_id and int(user_id) > 0 and result.user and result.user.username == "admin":
@@ -655,7 +667,7 @@ def update_user_status(
     csrf_protect: CsrfProtect = Depends(),
     session: Session = Depends(get_session),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     current = _require_permission(request, "users.update")
     raw_status = (is_active or "").strip().lower()
     if raw_status in {"1", "true", "on", "yes"}:
@@ -685,13 +697,22 @@ def update_user_status(
         user_id,
         f"Username: {target.username}, Active: {desired_active}",
     )
+    if not desired_active:
+        session.commit()
+        webshell_session_service.revoke_user_sessions(int(target.id))
     message_key = "message.user_enabled" if desired_active else "message.user_disabled"
     return RedirectResponse(url=f"/users?msg={message_key}", status_code=303)
 
 
 @router.post("/users/{user_id}/delete", summary="删除用户", description="删除指定用户（admin不可删除）", tags=["系统设置 (System)"])
-def delete_user(request: Request, user_id: int, csrf_protect: CsrfProtect = Depends(), session: Session = Depends(get_session)):
-    csrf_protect.validate_csrf(request)
+def delete_user(
+    request: Request,
+    user_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     current = _require_permission(request, "users.delete")
     try:
         username = identity_service.delete_user(session, actor_user_id=int(current.id), user_id=user_id)
@@ -731,7 +752,7 @@ def upsert_role(
     name: str = Form(...),
     permission_codes: list[str] = Form([]),
 ):
-    csrf_protect.validate_csrf(request)
+    validate_csrf_request(request, csrf_protect)
     if role_id and int(role_id) > 0:
         _require_permission(request, "roles.update")
     else:
@@ -755,8 +776,14 @@ def upsert_role(
 
 
 @router.post("/roles/{role_id}/delete", summary="删除角色", description="删除指定角色（系统内置角色不可删除）", tags=["系统设置 (System)"])
-def delete_role(request: Request, role_id: int, csrf_protect: CsrfProtect = Depends(), session: Session = Depends(get_session)):
-    csrf_protect.validate_csrf(request)
+def delete_role(
+    request: Request,
+    role_id: int,
+    csrf_protect: CsrfProtect = Depends(),
+    session: Session = Depends(get_session),
+    csrf_token: str = Form(""),
+):
+    validate_csrf_request(request, csrf_protect)
     _require_permission(request, "roles.delete")
     try:
         role = identity_service.delete_role(session, int(role_id))

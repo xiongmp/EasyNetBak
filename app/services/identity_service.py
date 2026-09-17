@@ -8,7 +8,7 @@ from sqlmodel import Session
 from app import crud
 from app.i18n.validators import default_locale
 from app.services import pagination_service, resource_service
-from app.services.auth import generate_recovery_codes, hash_recovery_code
+from app.services.auth import PASSWORD_MIN_LENGTH, generate_recovery_codes, hash_recovery_code
 from app.services.errors import ServiceError
 
 
@@ -142,6 +142,13 @@ def build_users_page_payload(
         if current and is_admin_role_code(getattr(current, "role", "")):
             current_recovery_count = len(getattr(current, "recovery_codes", []) or [])
 
+    password_length = int(getattr(current, "password_length", 0) or 0) if current else 0
+    if password_length < 1:
+        # Password length was not tracked by older versions. Do not expose a
+        # hash or guess the old length; use the minimum mask until the next
+        # password change records the exact length.
+        password_length = PASSWORD_MIN_LENGTH
+
     pagination = pagination_service.build_pagination_data(
         page=params.page,
         limit=params.limit,
@@ -163,6 +170,7 @@ def build_users_page_payload(
         "admin_role_codes": list(getattr(crud, "ROLE_ADMIN_CODES", set())),
         "current_allowed_ids": current_allowed_ids,
         "recovery_codes_count": current_recovery_count,
+        "password_mask": "*" * password_length if current else "",
         "pagination": pagination.as_dict(),
         "pagination_base": pagination_base,
     }
@@ -290,6 +298,18 @@ def upsert_user(
     ensure_default_roles(session)
     role = (role or "").strip().lower()
     username = (username or "").strip()
+
+    # Match the storage settings behavior: a masked password in an edit form
+    # means that the existing password should be kept unchanged.
+    if user_id and password and set(password) == {"*"}:
+        password = ""
+
+    if password and len(password) < PASSWORD_MIN_LENGTH:
+        raise ServiceError(
+            f"密码长度至少为 {PASSWORD_MIN_LENGTH} 位",
+            code="USER_PASSWORD_TOO_SHORT",
+            message_key="error.profile.password_too_short",
+        )
 
     allowed_ids_str = None
     if group_access_type == "specific":

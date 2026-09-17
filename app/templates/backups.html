@@ -66,6 +66,7 @@
           </div>
 
           <form method="post" id="backup-now-form" class="d-none">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <input type="hidden" name="template_id" value="0" />
           </form>
         </div>
@@ -641,7 +642,10 @@
     async function deleteBackupRecord(backupId) {
       const doDelete = async () => {
         try {
-          const resp = await fetch(`/api/backups/${backupId}/delete`, { method: "POST" });
+          const resp = await fetch(`/api/backups/${backupId}/delete`, {
+            method: "POST",
+            headers: { "X-CSRF-Token": document.querySelector('input[name="csrf_token"]')?.value || "" },
+          });
           if (!resp.ok) {
             let detail = "";
             try {
@@ -964,7 +968,11 @@
             fd.set("template_id", "0");
             
             try {
-              const resp = await fetch(`/api/devices/${selectedDeviceId}/backup`, { method: "POST", body: fd });
+              const resp = await fetch(`/api/devices/${selectedDeviceId}/backup`, {
+                method: "POST",
+                body: fd,
+                headers: { "X-CSRF-Token": document.querySelector('input[name="csrf_token"]')?.value || "" },
+              });
               
               if (!resp.ok) {
                 let detail = "";

@@ -4,7 +4,11 @@ from ipaddress import ip_address
 from typing import Any, Iterable, NoReturn, Union
 
 from fastapi import HTTPException, Request, WebSocket
+from fastapi_csrf_protect import CsrfProtect
+from fastapi_csrf_protect.exceptions import MissingTokenError, TokenValidationError
+from itsdangerous import BadData, SignatureExpired, URLSafeTimedSerializer
 from sqlmodel import Session
+from starlette.datastructures import UploadFile
 
 from app import crud
 from app.services import identity_service
@@ -26,6 +30,61 @@ class ApiError(Exception):
         self.message_key = message_key
         self.params = params or {}
         super().__init__(detail)
+
+
+def validate_csrf_request(request: Request, csrf_protect: CsrfProtect) -> None:
+    """Validate browser CSRF tokens while preserving explicit API-key callers.
+
+    HTML forms submit the token in the configured form field, while the shared
+    browser API client submits the same token in ``X-CSRF-Token``.  Supporting
+    both here keeps existing forms working and lets JSON/FormData requests use
+    the standard header without changing their payload contracts.
+    """
+    if request.headers.get("X-API-Key"):
+        return
+
+    cookie_key = getattr(csrf_protect, "_cookie_key", "fastapi-csrf-token")
+    signed_token = request.cookies.get(cookie_key)
+    if signed_token is None:
+        raise MissingTokenError(f"Missing Cookie: `{cookie_key}`.")
+
+    header_name = getattr(csrf_protect, "_header_name", "X-CSRF-Token")
+    if request.headers.get(header_name) is not None:
+        token = csrf_protect.get_csrf_from_headers(request.headers)
+    else:
+        token_key = getattr(csrf_protect, "_token_key", "csrf_token")
+        token = None
+        form_data = getattr(request, "_form", None)
+        if form_data is not None:
+            value = form_data.get(token_key)
+            if value is not None and not isinstance(value, UploadFile):
+                token = str(value)
+
+        if token is None:
+            json_body = getattr(request, "_json", None)
+            if isinstance(json_body, dict):
+                value = json_body.get(token_key)
+                if value is not None:
+                    token = str(value)
+
+        if token is None:
+            raise MissingTokenError(f"Missing Form Field: `{token_key}`.")
+
+    secret_key = getattr(csrf_protect, "_secret_key", None)
+    if secret_key is None:
+        raise RuntimeError("A secret key is required to use CsrfProtect extension.")
+    serializer = URLSafeTimedSerializer(secret_key, salt="fastapi-csrf-token")
+    try:
+        expected_token = serializer.loads(
+            signed_token,
+            max_age=getattr(csrf_protect, "_max_age", 3600),
+        )
+        if token != expected_token:
+            raise TokenValidationError("The CSRF signatures submitted do not match.")
+    except SignatureExpired:
+        raise TokenValidationError("The CSRF token has expired.")
+    except BadData:
+        raise TokenValidationError("The CSRF token is invalid.")
 
 
 def _permission_codes() -> set[str]:

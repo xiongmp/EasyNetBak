@@ -21,6 +21,7 @@ class User(SQLModel, table=True):
     group_access_type: str = Field(default="all")  # all, specific
     allowed_group_ids: Optional[str] = None  # Comma separated IDs, e.g. "1,2,5". Special value "-1" for Ungrouped.
     password_hash: str
+    password_length: Optional[int] = None
     password_expired: bool = Field(default=False)
     mfa_enabled: bool = Field(default=False)
     mfa_secret_encrypted: Optional[str] = None

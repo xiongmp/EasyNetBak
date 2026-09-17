@@ -26,7 +26,12 @@ from app.routers.support import ApiError
 from app.schemas.api.common import public_api_error_response
 from app.services.auth import decode_session_token
 from app.core.logger import get_request_id, setup_logging, set_request_id
-from app.services import identity_service, request_context_service, task_realtime_service
+from app.services import (
+    identity_service,
+    request_context_service,
+    task_realtime_service,
+    webshell_session_service,
+)
 from app.i18n import get_current_locale, locale_capabilities, translate, validate_catalogs
 from app.i18n.middleware import i18n_http_middleware, localize_response, resolve_request_locale
 from app.i18n.openapi import build_openapi_schema
@@ -68,6 +73,7 @@ async def lifespan(app: FastAPI):
     if settings.enable_scheduler:
         sync_scheduler_from_db()
     await task_realtime_service.task_realtime_hub.start()
+    await webshell_session_service.webshell_connection_manager.start()
 
     try:
         yield
@@ -77,6 +83,7 @@ async def lifespan(app: FastAPI):
         pass
     finally:
         stop_scheduler()
+        await webshell_session_service.webshell_connection_manager.shutdown()
         await task_realtime_service.task_realtime_hub.shutdown()
 
 app = FastAPI(

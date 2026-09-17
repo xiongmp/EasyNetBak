@@ -40,6 +40,15 @@ window.NB = window.NB || {};
     const headers = new Headers(source.headers || {});
     if (!headers.has("Accept")) headers.set("Accept", "application/json");
     if (!headers.has("X-Requested-With")) headers.set("X-Requested-With", "XMLHttpRequest");
+    const method = String(source.method || "GET").toUpperCase();
+    const csrfToken = typeof document !== "undefined"
+      ? (document.querySelector('input[name="csrf_token"]')?.value
+        || document.querySelector('meta[name="csrf-token"]')?.content
+        || "")
+      : "";
+    if (csrfToken && !headers.has("X-CSRF-Token") && !["GET", "HEAD", "OPTIONS"].includes(method)) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
     return { ...source, credentials: source.credentials || "same-origin", headers };
   }
 

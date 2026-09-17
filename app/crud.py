@@ -1695,6 +1695,7 @@ def create_user(
         username=username,
         role=role,
         password_hash=hash_password(password),
+        password_length=len(password),
         password_expired=password_expired,
         group_access_type=group_access_type,
         allowed_group_ids=allowed_group_ids,
@@ -1830,6 +1831,7 @@ def update_user(
 
     if password:
         user.password_hash = hash_password(password)
+        user.password_length = len(password)
 
     if mfa_enabled is not None:
         user.mfa_enabled = bool(mfa_enabled)
