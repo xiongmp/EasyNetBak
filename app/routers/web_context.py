@@ -89,6 +89,7 @@ def _layout_context(*, request: Request, active: str) -> dict[str, Any]:
         "settings": "page.settings.subtitle",
         "storage_settings": "page.storage_settings.subtitle",
         "api_keys": "page.api_keys.subtitle",
+        "graph": "page.graph.subtitle",
         "notifications": "page.notifications.subtitle",
         "users": "page.users.subtitle",
         "roles": "page.roles.subtitle",

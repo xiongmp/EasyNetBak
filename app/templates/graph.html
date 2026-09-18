@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% set page_title = _('nav.graph') %}
+{% set page_subtitle = _('page.graph.subtitle') %}
+
+{% block head %}
+  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-5" rel="stylesheet" />
+{% endblock %}
+
+{% block content %}
+  <div class="graph-page" id="graph-app" data-endpoint="/api/graph">
+    <section class="graph-workbench" aria-label="{{ _('graph.canvas.aria') }}">
+      <aside class="graph-controls">
+        <div class="graph-panel-heading">
+          <div><h2>{{ _('graph.controls.title') }}</h2></div>
+        </div>
+
+        <div class="graph-control-mode" role="tablist" aria-label="{{ _('graph.mode.switch') }}">
+          <button class="graph-mode-button is-active" type="button" role="tab" aria-selected="true" data-mode="resource">
+            <span class="graph-mode-icon"><i class="bi bi-diagram-3"></i></span>
+            <span><strong>{{ _('graph.mode.resource') }}</strong><small>{{ _('graph.mode.resource.short') }}</small></span>
+          </button>
+          <button class="graph-mode-button" type="button" role="tab" aria-selected="false" data-mode="trace">
+            <span class="graph-mode-icon graph-mode-icon-trace"><i class="bi bi-bezier2"></i></span>
+            <span><strong>{{ _('graph.mode.trace') }}</strong><small>{{ _('graph.mode.trace.short') }}</small></span>
+          </button>
+        </div>
+
+        <label class="graph-search-field">
+          <i class="bi bi-search"></i>
+          <input type="search" autocomplete="off" data-graph-search placeholder="{{ _('graph.controls.search_placeholder') }}" aria-label="{{ _('graph.controls.search') }}" />
+          <kbd>/</kbd>
+        </label>
+
+        <div class="graph-control-section" data-trace-control>
+          <div class="graph-control-label"><span>{{ _('graph.controls.time_window') }}</span><strong data-window-label>{{ _('graph.controls.last_7_days') }}</strong></div>
+          <input class="graph-range" type="range" min="7" max="30" step="1" value="7" data-graph-days aria-label="{{ _('graph.controls.time_window') }}" />
+          <div class="graph-range-labels"><span>7d</span><span>14d</span><span>30d</span></div>
+        </div>
+
+        <div class="graph-control-section">
+          <div class="graph-control-label"><span>{{ _('graph.controls.node_types') }}</span><button type="button" class="graph-link-button" data-filter-all>{{ _('graph.controls.all') }}</button></div>
+          <div class="graph-filter-list" data-graph-filters></div>
+        </div>
+
+        <div class="graph-legend">
+          <div class="graph-control-label"><span>{{ _('graph.legend.title') }}</span></div>
+          <div class="graph-legend-subtitle">{{ _('graph.legend.node_types') }}</div>
+          <div class="graph-legend-grid" data-graph-legend-types></div>
+          <div class="graph-legend-subtitle graph-legend-status-title">{{ _('graph.legend.status') }}</div>
+          <div class="graph-legend-grid graph-legend-status-grid">
+            <span><i class="legend-status-dot legend-status-success"></i>{{ _('graph.legend.success') }}</span>
+            <span><i class="legend-status-dot legend-status-failure"></i>{{ _('graph.legend.failure') }}</span>
+          </div>
+        </div>
+
+        <div class="graph-control-note"><i class="bi bi-shield-check"></i><span>{{ _('graph.controls.permission_note') }}</span></div>
+      </aside>
+
+      <main class="graph-stage">
+        <div class="graph-stage-header">
+          <div>
+            <h2 data-stage-title>{{ _('graph.mode.resource.title') }}</h2>
+          </div>
+          <div class="graph-summary-inline graph-summary-stage" aria-label="{{ _('graph.summary.title') }}">
+            <span><strong data-summary-value="primary">—</strong><small>{{ _('graph.summary.nodes') }}</small></span>
+            <span><strong data-summary-value="secondary">—</strong><small>{{ _('graph.summary.edges') }}</small></span>
+            <span><strong data-summary-value="devices">—</strong><small>{{ _('graph.summary.devices') }}</small></span>
+            <span><strong data-summary-value="failures">—</strong><small>{{ _('graph.summary.failures') }}</small></span>
+          </div>
+          <div class="graph-stage-actions">
+            <button class="graph-stage-tool graph-stage-tool-primary" type="button" data-graph-recenter title="{{ _('graph.controls.recenter') }}">
+              <i class="bi bi-bullseye" aria-hidden="true"></i><span>{{ _('graph.controls.recenter') }}</span>
+            </button>
+            <button class="graph-stage-tool" type="button" data-graph-reset title="{{ _('graph.controls.reset') }}">
+              <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>{{ _('graph.controls.reset') }}</span>
+            </button>
+          </div>
+        </div>
+        <div class="graph-canvas-shell">
+          <div id="graph-chart" class="graph-canvas" role="img" aria-label="{{ _('graph.canvas.aria') }}"></div>
+          <div class="graph-canvas-grid"></div>
+          <div class="graph-loading" data-graph-loading><span class="graph-spinner"></span><strong>{{ _('graph.status.loading') }}</strong><span>{{ _('graph.status.loading_hint') }}</span></div>
+          <div class="graph-empty" data-graph-empty hidden><i class="bi bi-diagram-3"></i><strong>{{ _('graph.empty.title') }}</strong><span>{{ _('graph.empty.description') }}</span></div>
+        </div>
+        <div class="graph-stage-footer">
+          <span class="graph-data-status" data-graph-status><i class="bi bi-dot"></i>{{ _('graph.status.waiting') }}</span>
+          <span class="graph-stage-footer-hint"><i class="bi bi-mouse2 me-1"></i>{{ _('graph.canvas.interaction_hint') }}</span>
+        </div>
+      </main>
+
+      <aside class="graph-inspector" aria-live="polite">
+        <div class="graph-inspector-empty" data-inspector-empty>
+          <div class="inspector-orbit"><i class="bi bi-cursor3"></i></div>
+          <strong>{{ _('graph.inspector.empty_title') }}</strong>
+          <p>{{ _('graph.inspector.empty_description') }}</p>
+        </div>
+        <div class="graph-inspector-content" data-inspector-content hidden>
+          <div class="graph-inspector-topline"><span class="graph-panel-kicker" data-inspector-type>{{ _('graph.inspector.node') }}</span><button type="button" class="graph-close-button" data-inspector-close aria-label="{{ _('graph.inspector.close') }}"><i class="bi bi-x-lg"></i></button></div>
+          <div class="graph-inspector-title-row"><span class="graph-inspector-node-icon" data-inspector-icon><i class="bi bi-circle"></i></span><div><h2 data-inspector-title>—</h2><span class="graph-inspector-status" data-inspector-status>—</span></div></div>
+          <dl class="graph-detail-list" data-inspector-details></dl>
+          <div class="graph-inspector-events" data-inspector-events hidden><div class="graph-control-label"><span>{{ _('graph.inspector.timeline') }}</span></div><div data-inspector-event-list></div></div>
+          <a class="btn btn-primary w-100 graph-inspector-link" data-inspector-link href="#" hidden>{{ _('graph.inspector.open') }}<i class="bi bi-arrow-up-right ms-2"></i></a>
+        </div>
+      </aside>
+    </section>
+  </div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/js/echarts.min.js"></script>
+  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-5"></script>
+{% endblock %}
