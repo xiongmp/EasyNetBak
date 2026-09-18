@@ -3,7 +3,7 @@
 {% set page_subtitle = _('page.graph.subtitle') %}
 
 {% block head %}
-  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-5" rel="stylesheet" />
+  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-10" rel="stylesheet" />
 {% endblock %}
 
 {% block content %}
@@ -28,7 +28,6 @@
         <label class="graph-search-field">
           <i class="bi bi-search"></i>
           <input type="search" autocomplete="off" data-graph-search placeholder="{{ _('graph.controls.search_placeholder') }}" aria-label="{{ _('graph.controls.search') }}" />
-          <kbd>/</kbd>
         </label>
 
         <div class="graph-control-section" data-trace-control>
@@ -108,5 +107,5 @@
 
 {% block scripts %}
   <script src="/static/js/echarts.min.js"></script>
-  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-5"></script>
+  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-6"></script>
 {% endblock %}

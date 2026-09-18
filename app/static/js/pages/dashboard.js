@@ -16,47 +16,6 @@ window.NB.ready(function initDashboardPage() {
     const heatmapColorList = isDark 
         ? ['#1e293b', '#172554', '#1e40af', '#2563eb', '#3b82f6', '#60a5fa'] 
         : ['#f1f5f9', '#dbeafe', '#93c5fd', '#3b82f6', '#1d4ed8', '#1e3a8a'];
-    const dashboardLayout = document.querySelector('.dashboard-layout');
-    const dashboardSummaryRow = document.querySelector('.dashboard-summary-row');
-    const dashboardAnalyticsRow = document.querySelector('.dashboard-analytics-row');
-    const dashboardDetailRow = document.querySelector('.dashboard-detail-row');
-
-    function applyDashboardLayoutState(isFullscreen) {
-        if (!dashboardLayout || !dashboardSummaryRow || !dashboardAnalyticsRow || !dashboardDetailRow) return;
-
-        if (isFullscreen) {
-            dashboardLayout.classList.add('dashboard-layout-fullscreen');
-            dashboardSummaryRow.style.setProperty('flex', '0 0 auto');
-            dashboardAnalyticsRow.style.setProperty('flex', '0 0 42%');
-            dashboardDetailRow.style.setProperty('flex', '1 1 58%');
-            dashboardSummaryRow.style.setProperty('margin-bottom', '0');
-            dashboardAnalyticsRow.style.setProperty('margin-bottom', '0');
-            dashboardDetailRow.style.setProperty('margin-bottom', '0');
-            return;
-        }
-
-        dashboardLayout.classList.remove('dashboard-layout-fullscreen');
-        dashboardSummaryRow.style.removeProperty('flex');
-        dashboardAnalyticsRow.style.removeProperty('flex');
-        dashboardDetailRow.style.removeProperty('flex');
-        dashboardSummaryRow.style.removeProperty('margin-bottom');
-        dashboardAnalyticsRow.style.removeProperty('margin-bottom');
-        dashboardDetailRow.style.removeProperty('margin-bottom');
-
-        // 退出全屏后显式恢复两行内容区的默认分配，避免浏览器保留旧的 flex 计算结果
-        dashboardAnalyticsRow.style.setProperty('flex-grow', '1');
-        dashboardAnalyticsRow.style.setProperty('flex-basis', '0');
-        dashboardDetailRow.style.setProperty('flex-grow', '1');
-        dashboardDetailRow.style.setProperty('flex-basis', '0');
-
-        window.requestAnimationFrame(() => {
-            dashboardAnalyticsRow.style.removeProperty('flex-grow');
-            dashboardAnalyticsRow.style.removeProperty('flex-basis');
-            dashboardDetailRow.style.removeProperty('flex-grow');
-            dashboardDetailRow.style.removeProperty('flex-basis');
-        });
-    }
-
     // 备份趋势图
     const trendChart = echarts.init(document.getElementById('backup-trend-chart'));
     const dashboardConfig = window.DASHBOARD_CONFIG || {};
@@ -758,17 +717,6 @@ window.NB.ready(function initDashboardPage() {
     chartMap.forEach((chart, container) => {
         resizeObserver.observe(container);
     });
-
-    window.addEventListener('appFullscreenChanged', function() {
-        applyDashboardLayoutState(Boolean(document.fullscreenElement));
-
-        // 全屏切换时布局会经历多次重排，这里连续触发几次 resize 以确保图表恢复到正确尺寸
-        window.requestAnimationFrame(resizeAllCharts);
-        setTimeout(resizeAllCharts, 120);
-        setTimeout(resizeAllCharts, 320);
-    });
-
-    applyDashboardLayoutState(Boolean(document.fullscreenElement));
 
     // 备份活动表格过滤
     const filterButtons = document.querySelectorAll('[data-filter]');

@@ -58,7 +58,6 @@ FRONTEND_MESSAGE_KEYS = frozenset(
         "template.base.close",
         "template.base.collapse_menu",
         "template.base.execution_log",
-        "template.base.full_screen",
         "template.base.enter_full_screen",
         "template.base.retry_failed_items",
         "template.base.retry_selected",

@@ -476,6 +476,8 @@ window.NB.ready(function initGraphPage() {
     state.nodes = [];
     state.nodeMap.clear();
     state.filters.clear();
+    // 先清掉上一种模式的筛选项，避免时间范围控件显示时短暂撑出滚动条。
+    if (els.filters) els.filters.textContent = t("js.graph.loading");
     updateModeCopy();
     updateDaysLabel();
     showLoading(true);

@@ -14,44 +14,6 @@ window.NB.ready(function initShellControls() {
             const currentTheme = document.documentElement.getAttribute('data-bs-theme') || 'light';
             updateIcon(currentTheme);
 
-            // 全屏切换
-            const fullscreenToggle = document.getElementById('fullscreenToggle');
-            const fullscreenIcon = fullscreenToggle.querySelector('i');
-            
-            fullscreenToggle.addEventListener('click', function() {
-              if (!document.fullscreenElement) {
-                document.documentElement.requestFullscreen().catch(err => {
-                  console.error(`Error attempting to enable full-screen mode: ${err.message}`);
-                });
-              } else {
-                if (document.exitFullscreen) {
-                  document.exitFullscreen();
-                }
-              }
-            });
-
-            document.addEventListener('fullscreenchange', function() {
-              const isAppFullscreen = Boolean(document.fullscreenElement);
-              document.body.classList.toggle('dashboard-fullscreen', isAppFullscreen && document.body.classList.contains('dashboard-page'));
-              
-              if (isAppFullscreen) {
-                fullscreenIcon.className = 'bi bi-fullscreen-exit';
-                fullscreenToggle.setAttribute('title', window.NB ? (NB.t("template.config_search.exit_full_screen")) : NB.t("template.config_search.exit_full_screen"));
-              } else {
-                fullscreenIcon.className = 'bi bi-arrows-fullscreen';
-                fullscreenToggle.setAttribute('title', window.NB ? (NB.t("template.base.full_screen")) : NB.t("template.base.full_screen"));
-              }
-
-              window.dispatchEvent(new CustomEvent('appFullscreenChanged', {
-                detail: { isFullscreen: isAppFullscreen }
-              }));
-              
-              // 全屏切换后触发 resize 事件，确保图表等组件适配新尺寸
-              setTimeout(() => {
-                window.dispatchEvent(new Event('resize'));
-              }, 300);
-            });
-
             themeToggle.addEventListener('click', function(event) {
               const currentTheme = document.documentElement.getAttribute('data-bs-theme') || 'light';
               const newTheme = currentTheme === 'dark' ? 'light' : 'dark';

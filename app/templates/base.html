@@ -36,6 +36,7 @@
   <body class="{% if active == 'dashboard' %}dashboard-page{% endif %} {{ body_class }}">
     {% if current_user and not blank_layout %}
       <div class="d-flex app-shell">
+        {% set can_graph = has_permission('devices.view') or has_permission('groups.view') or has_permission('backups.view') or has_permission('schedules.view') %}
         <aside class="sidebar d-flex flex-column">
           <script>
             if (localStorage.getItem('sidebarCollapsed') === 'true') {
@@ -62,9 +63,8 @@
             {% set can_groups = has_permission('groups.view') or has_permission('groups.create') or has_permission('groups.update') or has_permission('groups.delete') %}
             {% set can_credentials = has_permission('credentials.view') or has_permission('credentials.create') or has_permission('credentials.update') or has_permission('credentials.delete') %}
             {% set can_templates = has_permission('templates.view') or has_permission('templates.create') or has_permission('templates.update') or has_permission('templates.delete') %}
-            {% set can_graph = has_permission('devices.view') or has_permission('groups.view') or has_permission('backups.view') or has_permission('schedules.view') %}
-            {% set res_active = active in ['devices', 'groups', 'credentials', 'templates', 'graph'] %}
-            {% set res_visible = can_devices or can_groups or can_credentials or can_templates or can_graph %}
+            {% set res_active = active in ['devices', 'groups', 'credentials', 'templates'] %}
+            {% set res_visible = can_devices or can_groups or can_credentials or can_templates %}
             {% if res_visible %}
               <div class="sidebar-group">
                 <div class="sidebar-group-label {% if res_active %}active{% endif %} {% if not res_active %}collapsed{% endif %}" data-bs-toggle="collapse" data-bs-target="#group-resources" data-title="{{ _('nav.resources') }}">
@@ -77,9 +77,6 @@
                   {% endif %}
                   {% if can_groups %}
                     <a class="nav-link {% if active == 'groups' %}active{% endif %}" href="/groups" data-title="{{ _('nav.groups') }}"><i class="bi bi-diagram-3"></i><span class="nav-text">{{ _('nav.groups') }}</span></a>
-                  {% endif %}
-                  {% if can_graph %}
-                    <a class="nav-link {% if active == 'graph' %}active{% endif %}" href="/graph" data-title="{{ _('nav.graph') }}"><i class="bi bi-bezier2"></i><span class="nav-text">{{ _('nav.graph') }}</span></a>
                   {% endif %}
                   {% if can_credentials %}
                     <a class="nav-link {% if active == 'credentials' %}active{% endif %}" href="/credentials" data-title="{{ _('nav.credentials') }}"><i class="bi bi-key"></i><span class="nav-text">{{ _('nav.credentials') }}</span></a>
@@ -362,12 +359,19 @@
                 </div>
               </div>
 
+              {% if can_graph %}
+                <a
+                  class="action-icon-btn{% if active == 'graph' %} is-active{% endif %}"
+                  href="/graph"
+                  title="{{ _('nav.graph') }}"
+                  aria-label="{{ _('nav.graph') }}"
+                >
+                  <i class="bi bi-bezier2" aria-hidden="true"></i>
+                </a>
+              {% endif %}
+
               <button class="action-icon-btn" id="themeToggle" title="{{ _('template.base.switch_theme') }}">
                 <i class="bi bi-moon-stars"></i>
-              </button>
-
-              <button class="action-icon-btn" id="fullscreenToggle" title="{{ _('template.base.full_screen') }}">
-                <i class="bi bi-arrows-fullscreen"></i>
               </button>
 
               <div class="header-user-dropdown dropdown">

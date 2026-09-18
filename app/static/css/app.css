@@ -3945,6 +3945,7 @@ input[type=number] {
   border: none;
   transition: all 0.2s;
   cursor: pointer;
+  text-decoration: none;
 }
 
 .action-icon-btn:hover {
@@ -3954,6 +3955,11 @@ input[type=number] {
 
 [data-bs-theme="dark"] .action-icon-btn:hover {
   background: rgba(255, 255, 255, 0.05);
+}
+
+.action-icon-btn.is-active {
+  color: var(--primary-color);
+  background: rgba(var(--primary-rgb), 0.1);
 }
 
 .header-user-dropdown {
@@ -4976,43 +4982,6 @@ body.dashboard-page .dashboard-analytics-row .card-body,
 body.dashboard-page .dashboard-detail-row .card-body {
   flex: 1 1 0;
   min-height: 0;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-layout {
-  gap: 0.5rem;
-  height: 100%;
-  min-height: 0;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-layout > .dashboard-header,
-body.dashboard-page.dashboard-fullscreen .dashboard-layout > .dashboard-summary-row,
-body.dashboard-page.dashboard-fullscreen .dashboard-layout > .dashboard-analytics-row,
-body.dashboard-page.dashboard-fullscreen .dashboard-layout > .dashboard-detail-row {
-  margin-bottom: 0 !important;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-summary-row {
-  flex: 0 0 auto;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-analytics-row {
-  flex: 0 0 42% !important;
-  min-height: 0;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-detail-row {
-  flex: 1 1 58% !important;
-  min-height: 0;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-analytics-row > [class*="col-"],
-body.dashboard-page.dashboard-fullscreen .dashboard-detail-row > [class*="col-"] {
-  min-height: 0;
-}
-
-body.dashboard-page.dashboard-fullscreen .dashboard-analytics-row .card,
-body.dashboard-page.dashboard-fullscreen .dashboard-detail-row .card {
-  height: 100%;
 }
 
 .bg-gradient {
