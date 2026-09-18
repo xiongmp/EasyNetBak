@@ -260,6 +260,19 @@ window.NB.ready(function initGraphPage() {
     return ids;
   }
 
+  function forceLayoutForNodeCount(nodeCount) {
+    // Keep small graphs readable while giving larger graphs enough room for labels.
+    const density = Math.min(1, Math.max(0, (nodeCount - 20) / 80));
+    const interpolate = (start, end) => start + (end - start) * density;
+    return {
+      repulsion: Math.round(interpolate(100, 185)),
+      gravity: Number(interpolate(.14, .07).toFixed(2)),
+      edgeLength: [Math.round(interpolate(55, 90)), Math.round(interpolate(110, 165))],
+      friction: .18,
+      layoutAnimation: true,
+    };
+  }
+
   function renderChart() {
     if (!state.payload) return;
     const visibleIds = visibleNodeSet();
@@ -282,10 +295,11 @@ window.NB.ready(function initGraphPage() {
             shadowColor: visual.shadowColor,
           },
           label: {
-            show: node.type === "device" || node.type === "group" || node.type === "schedule",
+            show: true,
             color: isDark() ? "#e8eef8" : "#344963",
             fontSize: node.type === "device" ? 11 : 10,
-            distance: 8,
+            position: "bottom",
+            distance: 6,
           },
         };
       });
@@ -304,6 +318,7 @@ window.NB.ready(function initGraphPage() {
           },
         };
       });
+    const force = forceLayoutForNodeCount(nodes.length);
 
     if (els.empty) els.empty.hidden = nodes.length > 0;
     chart.setOption({
@@ -335,18 +350,14 @@ window.NB.ready(function initGraphPage() {
         focusNodeAdjacency: true,
         edgeSymbol: ["none", "arrow"],
         edgeSymbolSize: 5,
-        force: {
-          repulsion: 145,
-          gravity: .08,
-          edgeLength: [70, 145],
-          friction: .18,
-          layoutAnimation: true,
-        },
+        force,
         emphasis: {
           focus: "adjacency",
           lineStyle: { width: 2.4, opacity: .85 },
           label: { show: true, fontWeight: 700 },
         },
+        // Keep every label visible; ECharts shifts overlapping labels vertically.
+        labelLayout: { hideOverlap: false, moveOverlap: "shiftY" },
         lineStyle: { color: isDark() ? "#536882" : "#a6b6c9", opacity: .5, width: 1.15 },
         scaleLimit: { min: .55, max: 2.4 },
       }],

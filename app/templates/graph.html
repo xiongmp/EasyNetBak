@@ -3,7 +3,7 @@
 {% set page_subtitle = _('page.graph.subtitle') %}
 
 {% block head %}
-  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-10" rel="stylesheet" />
+  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-16" rel="stylesheet" />
 {% endblock %}
 
 {% block content %}
@@ -33,7 +33,7 @@
         <div class="graph-control-section" data-trace-control>
           <div class="graph-control-label"><span>{{ _('graph.controls.time_window') }}</span><strong data-window-label>{{ _('graph.controls.last_7_days') }}</strong></div>
           <input class="graph-range" type="range" min="7" max="30" step="1" value="7" data-graph-days aria-label="{{ _('graph.controls.time_window') }}" />
-          <div class="graph-range-labels"><span>7d</span><span>14d</span><span>30d</span></div>
+          <div class="graph-range-labels"><span>7d</span><span>30d</span></div>
         </div>
 
         <div class="graph-control-section">
@@ -107,5 +107,5 @@
 
 {% block scripts %}
   <script src="/static/js/echarts.min.js"></script>
-  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-6"></script>
+  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-14"></script>
 {% endblock %}

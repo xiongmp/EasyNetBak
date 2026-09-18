@@ -221,8 +221,18 @@ body.graph-fullscreen-page .content > footer {
 .graph-control-label { align-items: center; color: var(--graph-muted); display: flex; font-size: .7rem; font-weight: 700; justify-content: space-between; letter-spacing: .03em; margin-bottom: 10px; }
 .graph-control-label strong { color: var(--graph-blue); font-size: .68rem; }
 .graph-link-button { background: none; border: 0; color: var(--graph-blue); cursor: pointer; font-size: .67rem; padding: 0; }
-.graph-range { accent-color: var(--graph-blue); height: 5px; width: 100%; }
-.graph-range-labels { color: var(--graph-muted); display: flex; font-size: .63rem; justify-content: space-between; margin-top: 5px; }
+.graph-range { appearance: none; background: transparent; height: 14px; margin: 0; padding: 0; vertical-align: middle; width: 100%; }
+.graph-range::-webkit-slider-runnable-track { background: var(--graph-line); border-radius: 3px; height: 4px; }
+.graph-range::-moz-range-track { background: var(--graph-line); border-radius: 3px; height: 4px; }
+.graph-range::-webkit-slider-thumb { appearance: none; background: var(--graph-blue); border: 0; border-radius: 50%; height: 14px; margin-top: -5px; width: 14px; }
+.graph-range::-moz-range-thumb { background: var(--graph-blue); border: 0; border-radius: 50%; height: 14px; width: 14px; }
+.graph-range:focus-visible { outline: 0; }
+.graph-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--graph-blue) 22%, transparent); }
+.graph-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--graph-blue) 22%, transparent); }
+.graph-range-labels { color: var(--graph-muted); font-size: .63rem; height: 13px; margin-top: 4px; position: relative; }
+.graph-range-labels span { position: absolute; transform: translateX(-50%); }
+.graph-range-labels span:first-child { left: 8px; }
+.graph-range-labels span:last-child { right: 8px; transform: translateX(50%); }
 .graph-filter-list { display: grid; gap: 7px; }
 .graph-filter-item { align-items: center; color: var(--graph-muted); cursor: pointer; display: flex; font-size: .73rem; gap: 8px; }
 .graph-filter-item input { accent-color: var(--graph-blue); margin: 0; }
