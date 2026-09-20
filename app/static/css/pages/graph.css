@@ -293,6 +293,7 @@ body.graph-fullscreen-page .content > footer {
 .graph-stage-tool i { font-size: .78rem; }
 .graph-data-status { align-items: center; color: var(--graph-muted); display: inline-flex; font-size: .66rem; white-space: nowrap; }
 .graph-data-status i { color: var(--graph-teal); font-size: 1.25rem; line-height: 0; }
+.graph-data-truncation { color: var(--graph-amber, #b66b00); font-size: .66rem; max-width: 42%; text-align: center; }
 .graph-canvas-shell { background: var(--graph-stage); flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative; }
 .graph-canvas-grid { background-image: linear-gradient(rgba(116,140,169,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(116,140,169,.08) 1px, transparent 1px); background-size: 32px 32px; inset: 0; mask-image: radial-gradient(ellipse at center, #000 20%, transparent 89%); opacity: .7; pointer-events: none; position: absolute; }
 .graph-canvas,

@@ -18,6 +18,7 @@ window.NB.ready(function initGraphPage() {
     filters: new Set(),
     search: "",
     selectedId: "",
+    requestId: 0,
   };
 
   const els = {
@@ -42,6 +43,7 @@ window.NB.ready(function initGraphPage() {
     stageOverline: root.querySelector("[data-stage-overline]"),
     stageTitle: root.querySelector("[data-stage-title]"),
     stageDescription: root.querySelector("[data-stage-description]"),
+    truncation: root.querySelector("[data-graph-truncation]"),
   };
 
   const nodeTypes = ["group", "device", "template", "schedule", "run", "backup", "platform", "scope"];
@@ -131,16 +133,17 @@ window.NB.ready(function initGraphPage() {
   }
 
   function updateSummary() {
-    const summary = state.payload?.summary || {};
-    const nodes = state.payload?.nodes || [];
-    const edges = state.payload?.edges || [];
+    if (!state.payload) return;
+    const allNodes = state.payload.nodes || [];
+    const allEdges = state.payload.edges || [];
+    const visibleIds = visibleNodeSet();
+    const nodes = allNodes.filter((node) => visibleIds.has(node.id));
+    const edges = allEdges.filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target));
     const values = {
       primary: nodes.length,
       secondary: edges.length,
-      devices: Number(summary.devices || 0),
-      failures: state.mode === "trace"
-        ? Number(summary.failures || 0)
-        : nodes.filter((node) => ["failed", "cancelled"].includes(String(node.status))).length,
+      devices: nodes.filter((node) => node.type === "device").length,
+      failures: nodes.filter((node) => nodeStatusKind(node) === "failure").length,
     };
     Object.entries(values).forEach(([key, value]) => {
       const element = root.querySelector(`[data-summary-value="${key}"]`);
@@ -252,10 +255,17 @@ window.NB.ready(function initGraphPage() {
       return `${node.label} ${metaText}`.toLowerCase().includes(query);
     });
     if (!query) return new Set(initial.map((node) => node.id));
-    const ids = new Set(initial.map((node) => node.id));
+    const matchedIds = new Set(initial.map((node) => node.id));
+    const ids = new Set(matchedIds);
     (state.payload?.edges || []).forEach((edge) => {
-      if (ids.has(edge.source)) ids.add(edge.target);
-      if (ids.has(edge.target)) ids.add(edge.source);
+      if (matchedIds.has(edge.source)) {
+        const target = state.nodeMap.get(edge.target);
+        if (target && state.filters.has(target.type)) ids.add(edge.target);
+      }
+      if (matchedIds.has(edge.target)) {
+        const source = state.nodeMap.get(edge.source);
+        if (source && state.filters.has(source.type)) ids.add(edge.source);
+      }
     });
     return ids;
   }
@@ -275,6 +285,7 @@ window.NB.ready(function initGraphPage() {
 
   function renderChart() {
     if (!state.payload) return;
+    updateSummary();
     const visibleIds = visibleNodeSet();
     const categories = nodeTypes.map((type) => ({ name: type }));
     const nodes = state.nodes
@@ -429,8 +440,12 @@ window.NB.ready(function initGraphPage() {
     } else if (node.type === "run") {
       rows.push([t("js.graph.detail.started_at"), formatDate(meta.started_at)]);
       rows.push([t("js.graph.detail.finished_at"), formatDate(meta.finished_at)]);
-      rows.push([t("js.graph.detail.success_count"), `${meta.success_count || 0} / ${meta.total_devices || 0}`]);
-      rows.push([t("js.graph.detail.fail_count"), meta.fail_count || 0]);
+      const successCount = meta.success_count == null
+        ? "—"
+        : `${meta.success_count} / ${meta.total_devices || 0}`;
+      const failCount = meta.fail_count == null ? "—" : meta.fail_count;
+      rows.push([t("js.graph.detail.success_count"), successCount]);
+      rows.push([t("js.graph.detail.fail_count"), failCount]);
       if (meta.error_message) rows.push([t("js.graph.detail.reason"), meta.error_message]);
     } else if (node.type === "backup") {
       rows.push([t("js.graph.detail.started_at"), formatDate(meta.started_at)]);
@@ -482,11 +497,13 @@ window.NB.ready(function initGraphPage() {
   }
 
   async function loadGraph(mode = state.mode) {
+    const requestId = ++state.requestId;
     state.mode = mode;
     state.payload = null;
     state.nodes = [];
     state.nodeMap.clear();
     state.filters.clear();
+    if (els.truncation) els.truncation.hidden = true;
     // 先清掉上一种模式的筛选项，避免时间范围控件显示时短暂撑出滚动条。
     if (els.filters) els.filters.textContent = t("js.graph.loading");
     updateModeCopy();
@@ -501,12 +518,15 @@ window.NB.ready(function initGraphPage() {
 
     const query = new URLSearchParams({ mode: state.mode, days: String(state.days) });
     const result = await window.NB.api.request(`${endpoint}?${query.toString()}`);
+    if (requestId !== state.requestId) return;
     if (!result.ok || !result.data || result.data.error) {
       showLoading(false);
       if (els.empty) {
         els.empty.hidden = false;
         els.empty.querySelector("strong").textContent = t("js.graph.load_failed");
-        els.empty.querySelector("span").textContent = await window.NB.api.extractErrorDetail(result.response, t("js.graph.load_failed_hint"));
+        const detail = await window.NB.api.extractErrorDetail(result.response, t("js.graph.load_failed_hint"));
+        if (requestId !== state.requestId) return;
+        els.empty.querySelector("span").textContent = detail;
       }
       setStatus(t("js.graph.load_failed"), "error");
       return;
@@ -515,11 +535,24 @@ window.NB.ready(function initGraphPage() {
     state.nodes = Array.isArray(result.data.nodes) ? result.data.nodes : [];
     state.nodes.forEach((node) => state.nodeMap.set(node.id, node));
     makeFilterList();
-    updateSummary();
+    updateTruncation();
     showLoading(false);
     setStatus(t("js.graph.ready"), "ready");
     renderChart();
     renderInspector(null);
+  }
+
+  function updateTruncation() {
+    if (!els.truncation) return;
+    const meta = state.payload?.meta || {};
+    const truncated = Boolean(meta.truncated);
+    els.truncation.hidden = !truncated;
+    if (truncated) {
+      els.truncation.textContent = t("js.graph.truncated", {
+        value0: meta.max_runs || 240,
+        value1: meta.max_items_per_run || 160,
+      });
+    }
   }
 
   els.search?.addEventListener("input", (event) => {

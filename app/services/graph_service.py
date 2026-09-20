@@ -17,6 +17,7 @@ from app.models import (
     DeviceGroup,
     TaskEvent,
 )
+from app.scheduler import resolve_schedule_device_ids
 from app.services import task_state_service
 from app.services.backup_error_service import localize_backup_error_message
 
@@ -25,6 +26,8 @@ GRAPH_MAX_RECENT_RUNS = 240
 GRAPH_MAX_ITEMS_PER_RUN = 160
 GRAPH_MAX_TASK_EVENTS = 1600
 GRAPH_MAX_ERROR_LENGTH = 240
+GRAPH_FAILURE_STATUSES = {"failed", "partial_failed", "cancelled", "aborted", "revoked", "error"}
+GRAPH_FAILURE_NODE_STATUSES = GRAPH_FAILURE_STATUSES | {"offline"}
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -100,7 +103,7 @@ def _group_target_id(
     if normalized.isdigit():
         group_id = int(normalized)
         return group_id if group_id in group_by_id else None
-    group = group_by_name.get(normalized)
+    group = group_by_name.get(normalized.lower())
     return int(group.id) if group and group.id else None
 
 
@@ -116,6 +119,21 @@ def _status_summary(status: str | None, *, locale: str) -> str:
     return task_state_service.get_backup_record_status_label(status, locale)
 
 
+def _backup_node_label(
+    record: BackupRecord,
+    *,
+    locale: str,
+    latest: bool = False,
+) -> str:
+    """Give backup nodes a compact, time-based label."""
+    key = "graph.node.latest_backup" if latest else "graph.node.backup_record"
+    kind = translate(locale, key)
+    timestamp = record.finished_at or record.started_at
+    if not timestamp:
+        return kind
+    return f"{kind} · {timestamp.strftime('%m-%d %H:%M')}"
+
+
 def _build_shared_context(
     session: Session,
     *,
@@ -129,7 +147,7 @@ def _build_shared_context(
 ) -> dict[str, Any]:
     groups = crud.list_groups(session)
     group_by_id = {int(group.id): group for group in groups if group.id}
-    group_by_name = {str(group.name).strip(): group for group in groups if group.id and group.name}
+    group_by_name = {str(group.name).strip().lower(): group for group in groups if group.id and group.name}
     visible_groups = [
         group
         for group in groups
@@ -155,6 +173,11 @@ def _build_shared_context(
         "group_by_name": group_by_name,
         "devices": visible_devices,
         "device_by_id": device_by_id,
+        "device_by_host": {
+            str(device.host).strip(): int(device.id)
+            for device in visible_devices
+            if device.id and device.host
+        },
         "template_by_id": template_by_id,
         "schedules": schedules,
         "allowed_group_ids": allowed_group_ids,
@@ -179,6 +202,7 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
     group_by_id: dict[int, DeviceGroup] = context["group_by_id"]
     group_by_name: dict[str, DeviceGroup] = context["group_by_name"]
     device_by_id: dict[int, Device] = context["device_by_id"]
+    device_by_host: dict[str, int] = context["device_by_host"]
     schedules: list[BackupSchedule] = context["schedules"]
 
     for group in groups:
@@ -258,39 +282,37 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
             if not schedule.id:
                 continue
             schedule_id = int(schedule.id)
-            _add_node(
-                nodes,
-                _node(
-                    f"schedule:{schedule_id}",
-                    "schedule",
-                    schedule.name,
-                    status="enabled" if schedule.enabled else "disabled",
-                    href=f"/schedules?edit={schedule_id}",
-                    meta={
-                        "id": schedule_id,
-                        "crontab": schedule.crontab,
-                        "enabled": bool(schedule.enabled),
-                        "targets": schedule.targets or "",
-                    },
-                ),
+            visible_schedule_device_ids = (
+                set(
+                    resolve_schedule_device_ids(
+                        session,
+                        schedule=schedule,
+                        allowed_group_ids=context["allowed_group_ids"],
+                    )
+                )
+                if context["can_devices"]
+                else set()
             )
-            tokens = _parse_target_tokens(schedule)
-            if not tokens:
-                continue
-            for token in tokens:
+            target_ids: set[str] = set()
+            visible_target_tokens: list[str] = []
+            for token in _parse_target_tokens(schedule):
                 lower = token.lower()
                 target_id: str | None = None
                 if lower == "all":
-                    target_id = "scope:all"
-                    _add_node(
-                        nodes,
-                        _node(
-                            target_id,
-                            "scope",
-                            translate(locale, "graph.scope.all_devices"),
-                            meta={"scope": "all"},
-                        ),
-                    )
+                    if visible_schedule_device_ids:
+                        target_id = "scope:all"
+                        _add_node(
+                            nodes,
+                            _node(
+                                target_id,
+                                "scope",
+                                translate(locale, "graph.scope.all_devices"),
+                                meta={
+                                    "scope": "all",
+                                    "visible_device_count": len(visible_schedule_device_ids),
+                                },
+                            ),
+                        )
                 elif lower.startswith("group:"):
                     group_id = _group_target_id(
                         token.split(":", 1)[1],
@@ -303,9 +325,18 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                     value = token.split(":", 1)[1].strip()
                     if value.isdigit() and int(value) in device_by_id:
                         target_id = f"device:{int(value)}"
+                elif lower.startswith("host:"):
+                    value = token.split(":", 1)[1].strip()
+                    device_id = device_by_host.get(value)
+                    if device_id is not None:
+                        target_id = f"device:{device_id}"
                 elif lower.startswith("platform:"):
                     platform = token.split(":", 1)[1].strip()
-                    if platform:
+                    if platform and any(
+                        int(device.id or 0) in visible_schedule_device_ids
+                        and (device.platform or "").strip() == platform
+                        for device in context["devices"]
+                    ):
                         target_id = f"platform:{platform.lower()}"
                         _add_node(
                             nodes,
@@ -319,6 +350,8 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                 elif token.isdigit() and int(token) in device_by_id:
                     target_id = f"device:{int(token)}"
                 if target_id:
+                    target_ids.add(target_id)
+                    visible_target_tokens.append(token)
                     _add_edge(
                         edges,
                         _edge(
@@ -328,6 +361,26 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                             label=translate(locale, "graph.edge.targets"),
                         ),
                     )
+
+            _add_node(
+                nodes,
+                _node(
+                    f"schedule:{schedule_id}",
+                    "schedule",
+                    schedule.name,
+                    status="enabled" if schedule.enabled else "disabled",
+                    href=f"/schedules?edit={schedule_id}",
+                    meta={
+                        "id": schedule_id,
+                        "crontab": schedule.crontab,
+                        "enabled": bool(schedule.enabled),
+                        # Do not send raw target tokens for resources outside the
+                        # current device/group scope.
+                        "targets": "\n".join(visible_target_tokens),
+                        "visible_target_count": len(target_ids),
+                    },
+                ),
+            )
 
     backup_count = 0
     if context["can_backups"] and device_by_id:
@@ -347,7 +400,7 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                 _node(
                     f"backup:{backup_id}",
                     "backup",
-                    translate(locale, "graph.node.latest_backup"),
+                    _backup_node_label(record, locale=locale, latest=True),
                     status=status,
                     href=f"/devices/{int(record.device_id)}",
                     meta={
@@ -376,6 +429,9 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
             backup_count += 1
 
     device_count = len(device_by_id)
+    failure_node_count = sum(
+        1 for node in nodes.values() if node.get("status") in GRAPH_FAILURE_NODE_STATUSES
+    )
     return {
         "nodes": list(nodes.values()),
         "edges": list(edges.values()),
@@ -385,6 +441,10 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
             "templates": len([node for node in nodes.values() if node["type"] == "template"]),
             "schedules": len([node for node in nodes.values() if node["type"] == "schedule"]),
             "backups": backup_count,
+            "failures": failure_node_count,
+            "offline_devices": sum(
+                1 for node in nodes.values() if node["type"] == "device" and node.get("status") == "offline"
+            ),
         },
         "meta": {
             "mode": "resource",
@@ -406,15 +466,17 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
 
     threshold = datetime.utcnow() - timedelta(days=max(1, int(days)))
     visible_run_schedule_ids = [*schedule_ids, 0]
-    runs = list(
+    fetched_runs = list(
         session.exec(
             select(BackupScheduleRun)
             .where(BackupScheduleRun.schedule_id.in_(visible_run_schedule_ids))
             .where(BackupScheduleRun.started_at >= threshold)
             .order_by(BackupScheduleRun.started_at.desc())
-            .limit(GRAPH_MAX_RECENT_RUNS)
+            .limit(GRAPH_MAX_RECENT_RUNS + 1)
         )
     )
+    runs_truncated = len(fetched_runs) > GRAPH_MAX_RECENT_RUNS
+    runs = fetched_runs[:GRAPH_MAX_RECENT_RUNS]
     run_ids = [run.id for run in runs if run.id]
     items = (
         list(
@@ -467,6 +529,7 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
             }
         )
 
+    items_truncated = False
     for run in runs:
         if not run.id:
             continue
@@ -480,6 +543,32 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
         ]
         if not run_items:
             continue
+
+        if len(run_items) > GRAPH_MAX_ITEMS_PER_RUN:
+            items_truncated = True
+        displayed_run_items = run_items[:GRAPH_MAX_ITEMS_PER_RUN]
+
+        visible_records = [
+            records_by_id.get(item.backup_id)
+            for item in run_items
+            if item.backup_id and context["can_backups"]
+        ]
+        visible_records = [record for record in visible_records if record is not None]
+        visible_success_count = (
+            sum(1 for record in visible_records if bool(record.success))
+            if context["can_backups"]
+            else None
+        )
+        visible_fail_count = (
+            sum(
+                1
+                for record in visible_records
+                if not bool(record.success)
+                and str(record.status or "").lower() in GRAPH_FAILURE_STATUSES
+            )
+            if context["can_backups"]
+            else None
+        )
 
         if schedule_id in schedule_by_id:
             schedule_node_id = f"schedule:{schedule_id}"
@@ -528,16 +617,20 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                     "finished_at": _iso(run.finished_at),
                     "status": status,
                     "status_label": task_state_service.get_schedule_run_status_label(status, locale),
-                    "total_devices": int(run.total_devices or 0),
-                    "success_count": int(run.success_count or 0),
-                    "fail_count": int(run.fail_count or 0),
+                    # Counts are derived from visible run items so a restricted
+                    # user never sees the full run totals for hidden devices.
+                    "total_devices": len(run_items),
+                    "success_count": visible_success_count,
+                    "fail_count": visible_fail_count,
                     "error_message": (run.error_message or "")[:GRAPH_MAX_ERROR_LENGTH],
+                    "displayed_devices": len(displayed_run_items),
+                    "items_truncated": len(run_items) > GRAPH_MAX_ITEMS_PER_RUN,
                 },
             ),
         )
         _add_edge(edges, _edge(schedule_node_id, f"run:{run_id}", "starts_run"))
 
-        for item in run_items[:GRAPH_MAX_ITEMS_PER_RUN]:
+        for item in displayed_run_items:
             device_id = int(item.device_id or 0)
             device = device_by_id.get(device_id)
             if not device:
@@ -555,7 +648,6 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                         "host": device.host,
                         "port": int(device.port or 0),
                         "platform": device.platform,
-                        "run_id": run_id,
                     },
                 ),
             )
@@ -586,13 +678,12 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                 _node(
                     f"backup:{record_id}",
                     "backup",
-                    translate(locale, "graph.node.backup_record"),
+                    _backup_node_label(record, locale=locale),
                     status=record_status,
                     href=f"/devices/{device_id}",
                     meta={
                         "id": record_id,
                         "device_id": device_id,
-                        "run_id": run_id,
                         "status": record_status,
                         "status_label": _status_summary(record_status, locale=locale),
                         "started_at": _iso(record.started_at),
@@ -614,25 +705,54 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                     status=record_status,
                 ),
             )
+            # Keep the run-to-record ownership explicit. A device node is shared
+            # by multiple runs, so the device-to-backup edge alone is ambiguous.
+            _add_edge(
+                edges,
+                _edge(
+                    f"run:{run_id}",
+                    f"backup:{record_id}",
+                    "contains_backup",
+                    label=translate(locale, "graph.edge.backup"),
+                    status=record_status,
+                ),
+            )
 
-    failure_count = sum(
+    failure_run_count = sum(
         1
         for node in nodes.values()
-        if node["type"] in {"run", "backup"} and node.get("status") in {"failed", "partial_failed"}
+        if node["type"] == "run" and node.get("status") in GRAPH_FAILURE_STATUSES
+    )
+    failure_backup_count = sum(
+        1
+        for node in nodes.values()
+        if node["type"] == "backup" and node.get("status") in GRAPH_FAILURE_STATUSES
+    )
+    failure_node_count = sum(
+        1 for node in nodes.values() if node.get("status") in GRAPH_FAILURE_NODE_STATUSES
     )
     return {
         "nodes": list(nodes.values()),
         "edges": list(edges.values()),
         "summary": {
             "runs": len([node for node in nodes.values() if node["type"] == "run"]),
-            "failures": failure_count,
+            "failures": failure_node_count,
+            "failure_runs": failure_run_count,
+            "failure_backups": failure_backup_count,
             "devices": len([node for node in nodes.values() if node["type"] == "device"]),
             "backups": len([node for node in nodes.values() if node["type"] == "backup"]),
+            "offline_devices": sum(
+                1 for node in nodes.values() if node["type"] == "device" and node.get("status") == "offline"
+            ),
         },
         "meta": {
             "mode": "trace",
             "window_days": max(1, int(days)),
-            "truncated": len(runs) >= GRAPH_MAX_RECENT_RUNS,
+            "truncated": runs_truncated or items_truncated,
+            "runs_truncated": runs_truncated,
+            "items_truncated": items_truncated,
+            "max_runs": GRAPH_MAX_RECENT_RUNS,
+            "max_items_per_run": GRAPH_MAX_ITEMS_PER_RUN,
             "message": translate(locale, "graph.mode.trace.description"),
         },
     }

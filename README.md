@@ -1,4 +1,4 @@
-# EasyNetBak (网络设备备份系统)
+# EasyNetBak (网络设备配置备份系统)
 
 ## 🔗 项目仓库
 
