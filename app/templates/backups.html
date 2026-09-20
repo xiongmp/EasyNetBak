@@ -239,6 +239,10 @@
     let deviceBackupsMap = {}; // { deviceId: { id, name, host, platform, backups: [], pagination: {} } }
     let polling = { timer: null, targetBackupId: null, tries: 0 };
     let loadingMoreByDevice = {};
+    const graphDeepLink = new URLSearchParams(window.location.search);
+    const graphDeviceId = graphDeepLink.get("device_id");
+    const graphBackupId = graphDeepLink.get("backup_id");
+    let graphBackupApplied = false;
 
     function setDisabled(el, disabled) {
       if (!el) return;
@@ -407,6 +411,20 @@
         }
         tbody.innerHTML = html;
         attachListeners(tbody);
+        if (!graphBackupApplied && graphBackupId) {
+          const targetRow = Array.from(tbody.querySelectorAll(".backup-row"))
+            .find((row) => row.getAttribute("data-backup-id") === graphBackupId);
+          const targetCheckbox = targetRow?.querySelector(".backup-select");
+          if (targetCheckbox) {
+            targetCheckbox.checked = true;
+            targetCheckbox.dispatchEvent(new Event("change", { bubbles: true }));
+            graphBackupApplied = true;
+            requestAnimationFrame(() => targetCheckbox.closest(".backup-row")?.scrollIntoView({
+              block: "center",
+              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+            }));
+          }
+        }
       };
 
       renderDevice(selectedDeviceIds[0], els.backupTbody1, els.paneHeader1);
@@ -1065,5 +1083,8 @@
 
     setDisabled(els.backupNowBtn, true);
     updateActionButtons();
+    if (graphDeviceId && DEVICE_ROWS.some((device) => String(device.id) === String(graphDeviceId))) {
+      toggleDeviceSelection(graphDeviceId);
+    }
   </script>
 {% endblock %}

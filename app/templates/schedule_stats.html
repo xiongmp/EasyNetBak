@@ -246,7 +246,7 @@
               </thead>
               <tbody id="schedule-runs-tbody">
                 {% for r in runs %}
-                  <tr>
+                  <tr id="schedule-run-{{ r.id }}">
                     <td class="text-xs text-nowrap">
                       <div class="fw-medium text-dark">{{ r.started_at|dt_local }}</div>
                     </td>
@@ -331,6 +331,18 @@
       </div>
     </div>
   </div>
+
+  <script>
+    const graphRunId = new URLSearchParams(window.location.search).get("run_id");
+    const graphRunRow = graphRunId ? document.getElementById(`schedule-run-${graphRunId}`) : null;
+    if (graphRunRow) {
+      graphRunRow.classList.add("table-primary");
+      requestAnimationFrame(() => graphRunRow.scrollIntoView({
+        block: "center",
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+      }));
+    }
+  </script>
 
   {% if schedule %}
     <script>

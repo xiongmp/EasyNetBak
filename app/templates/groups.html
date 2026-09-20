@@ -31,7 +31,7 @@
           </thead>
           <tbody>
             {% for g in items %}
-              <tr class="tree-row" data-id="{{ g.id }}" data-parent-id="{{ g.parent_id or 0 }}">
+              <tr class="tree-row" id="group-{{ g.id }}" data-id="{{ g.id }}" data-parent-id="{{ g.parent_id or 0 }}">
                 <td class="text-start text-secondary">{{ g.id }}</td>
                 <td class="text-start">
                   <div class="d-flex align-items-center" style="padding-left: {{ g.depth * 2 }}rem;">
@@ -369,6 +369,16 @@
               toggleChildren(childId, false);
             }
           });
+        }
+
+        const groupId = new URLSearchParams(window.location.search).get('group_id');
+        const targetGroup = groupId ? document.getElementById(`group-${groupId}`) : null;
+        if (targetGroup) {
+          targetGroup.classList.add('table-primary');
+          requestAnimationFrame(() => targetGroup.scrollIntoView({
+            block: 'center',
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+          }));
         }
       });
     </script>

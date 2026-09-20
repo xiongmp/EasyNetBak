@@ -213,7 +213,7 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                 f"group:{group_id}",
                 "group",
                 group.name,
-                href="/groups",
+                href=f"/groups?group_id={group_id}#group-{group_id}",
                 meta={
                     "id": group_id,
                     "parent_id": int(group.parent_id) if group.parent_id else None,
@@ -402,7 +402,7 @@ def _build_resource_graph(context: dict[str, Any]) -> dict[str, Any]:
                     "backup",
                     _backup_node_label(record, locale=locale, latest=True),
                     status=status,
-                    href=f"/devices/{int(record.device_id)}",
+                    href=f"/backups?device_id={int(record.device_id)}&backup_id={backup_id}",
                     meta={
                         "id": backup_id,
                         "device_id": int(record.device_id),
@@ -608,7 +608,11 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                 "run",
                 run.started_at.strftime("%Y-%m-%d %H:%M"),
                 status=status,
-                href=f"/schedules/{schedule_id}/stats" if schedule_id else "/backups",
+                href=(
+                    f"/schedules/{schedule_id}/stats?run_id={run_id}#schedule-run-{run_id}"
+                    if schedule_id
+                    else "/backups"
+                ),
                 meta={
                     "id": run_id,
                     "schedule_id": schedule_id,
@@ -680,7 +684,7 @@ def _build_trace_graph(context: dict[str, Any], *, days: int) -> dict[str, Any]:
                     "backup",
                     _backup_node_label(record, locale=locale),
                     status=record_status,
-                    href=f"/devices/{device_id}",
+                    href=f"/backups?device_id={device_id}&backup_id={record_id}",
                     meta={
                         "id": record_id,
                         "device_id": device_id,

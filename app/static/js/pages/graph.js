@@ -12,11 +12,14 @@ window.NB.ready(function initGraphPage() {
   const state = {
     mode: "resource",
     days: 7,
+    view: "graph",
+    anomalyFocus: false,
     payload: null,
     nodes: [],
     nodeMap: new Map(),
     filters: new Set(),
     search: "",
+    searchContext: true,
     selectedId: "",
     requestId: 0,
   };
@@ -26,6 +29,10 @@ window.NB.ready(function initGraphPage() {
     empty: root.querySelector("[data-graph-empty]"),
     status: root.querySelector("[data-graph-status]"),
     search: root.querySelector("[data-graph-search]"),
+    searchMeta: root.querySelector("[data-search-meta]"),
+    searchSummary: root.querySelector("[data-search-summary]"),
+    searchContext: root.querySelector("[data-search-context]"),
+    searchContextLabel: root.querySelector("[data-search-context-label]"),
     days: root.querySelector("[data-graph-days]"),
     daysLabel: root.querySelector("[data-window-label]"),
     filters: root.querySelector("[data-graph-filters]"),
@@ -40,6 +47,11 @@ window.NB.ready(function initGraphPage() {
     inspectorEventList: root.querySelector("[data-inspector-event-list]"),
     inspectorLink: root.querySelector("[data-inspector-link]"),
     legendTypes: root.querySelector("[data-graph-legend-types]"),
+    anomalyFocus: root.querySelector("[data-anomaly-focus]"),
+    anomalyCount: root.querySelector("[data-anomaly-count]"),
+    list: root.querySelector("[data-graph-list]"),
+    listSummary: root.querySelector("[data-graph-list-summary]"),
+    listBody: root.querySelector("[data-graph-list-body]"),
     stageOverline: root.querySelector("[data-stage-overline]"),
     stageTitle: root.querySelector("[data-stage-title]"),
     stageDescription: root.querySelector("[data-stage-description]"),
@@ -92,6 +104,7 @@ window.NB.ready(function initGraphPage() {
 
   const t = (key, params) => (window.NB && typeof window.NB.t === "function" ? window.NB.t(key, params) : key);
   const isDark = () => document.documentElement.getAttribute("data-bs-theme") === "dark";
+  const motionEnabled = () => !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const cssColor = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;",
@@ -149,6 +162,17 @@ window.NB.ready(function initGraphPage() {
       const element = root.querySelector(`[data-summary-value="${key}"]`);
       if (element) element.textContent = String(value);
     });
+  }
+
+  function updateAnomalyControl() {
+    if (els.anomalyFocus) {
+      els.anomalyFocus.classList.toggle("is-active", state.anomalyFocus);
+      els.anomalyFocus.setAttribute("aria-pressed", state.anomalyFocus ? "true" : "false");
+    }
+    if (els.anomalyCount) {
+      const failures = state.payload?.summary?.failures;
+      els.anomalyCount.textContent = failures == null ? "—" : String(failures);
+    }
   }
 
   function makeFilterList() {
@@ -246,28 +270,188 @@ window.NB.ready(function initGraphPage() {
     return 18;
   }
 
-  function visibleNodeSet() {
+  function nodeMatchesSearch(node, query) {
+    if (!query) return true;
+    const metaText = Object.values(node.meta || {})
+      .filter((value) => typeof value === "string" || typeof value === "number")
+      .join(" ");
+    return `${node.label || ""} ${metaText}`.toLowerCase().includes(query);
+  }
+
+  function getNodeVisibility() {
     const query = state.search.trim().toLowerCase();
-    const initial = state.nodes.filter((node) => {
-      if (!state.filters.has(node.type)) return false;
-      if (!query) return true;
-      const metaText = Object.values(node.meta || {}).filter((value) => typeof value === "string").join(" ");
-      return `${node.label} ${metaText}`.toLowerCase().includes(query);
+    const matchedIds = new Set(
+      state.nodes
+        .filter((node) => state.filters.has(node.type) && nodeMatchesSearch(node, query))
+        .map((node) => node.id),
+    );
+    const failureIds = new Set(
+      state.nodes
+        .filter((node) => state.filters.has(node.type) && nodeStatusKind(node) === "failure")
+        .map((node) => node.id),
+    );
+    const anomalyIds = new Set(failureIds);
+    if (state.anomalyFocus) {
+      (state.payload?.edges || []).forEach((edge) => {
+        if (failureIds.has(edge.source)) anomalyIds.add(edge.target);
+        if (failureIds.has(edge.target)) anomalyIds.add(edge.source);
+      });
+    }
+    const eligible = (node) => node
+      && state.filters.has(node.type)
+      && (!state.anomalyFocus || anomalyIds.has(node.id));
+    const filteredMatches = new Set([...matchedIds].filter((id) => {
+      const node = state.nodeMap.get(id);
+      return eligible(node);
+    }));
+    const contextIds = new Set();
+    if (query && state.searchContext) {
+      (state.payload?.edges || []).forEach((edge) => {
+        if (filteredMatches.has(edge.source)) {
+          const target = state.nodeMap.get(edge.target);
+          if (eligible(target) && !filteredMatches.has(target.id)) contextIds.add(target.id);
+        }
+        if (filteredMatches.has(edge.target)) {
+          const source = state.nodeMap.get(edge.source);
+          if (eligible(source) && !filteredMatches.has(source.id)) contextIds.add(source.id);
+        }
+      });
+    }
+    const visibleIds = new Set(filteredMatches);
+    contextIds.forEach((id) => visibleIds.add(id));
+    return { query, matchedIds: filteredMatches, contextIds, visibleIds };
+  }
+
+  function visibleNodeSet() {
+    return getNodeVisibility().visibleIds;
+  }
+
+  function updateSearchControl() {
+    const query = state.search.trim();
+    const hasQuery = Boolean(query);
+    if (els.searchMeta) els.searchMeta.hidden = !hasQuery;
+    if (!els.searchContext || !els.searchSummary) return;
+    els.searchContext.hidden = !hasQuery;
+    if (!hasQuery) {
+      els.searchSummary.textContent = "";
+      return;
+    }
+    const visibility = getNodeVisibility();
+    els.searchContext.setAttribute("aria-pressed", state.searchContext ? "true" : "false");
+    els.searchContextLabel.textContent = state.searchContext
+      ? (els.searchContext.dataset.labelMatches || "")
+      : (els.searchContext.dataset.labelContext || "");
+    els.searchSummary.textContent = visibility.matchedIds.size
+      ? t("js.graph.search.summary", {
+        value0: visibility.matchedIds.size,
+        value1: visibility.contextIds.size,
+      })
+      : t("js.graph.search.no_matches");
+  }
+
+  function nodeDegree(nodeId, visibleIds) {
+    return (state.payload?.edges || []).filter((edge) => {
+      return (edge.source === nodeId || edge.target === nodeId)
+        && visibleIds.has(edge.source)
+        && visibleIds.has(edge.target);
+    }).length;
+  }
+
+  function listMeta(node) {
+    const meta = node.meta || {};
+    if (node.type === "device") return meta.platform || meta.host || "—";
+    if (node.type === "group") return meta.path || "—";
+    if (node.type === "schedule") return meta.crontab || "—";
+    if (node.type === "run") {
+      const total = meta.total_devices || 0;
+      return `${meta.success_count == null ? "—" : meta.success_count}/${total} · ${formatDate(meta.started_at)}`;
+    }
+    if (node.type === "backup") return meta.failure_type || formatDate(meta.finished_at || meta.started_at);
+    if (node.type === "platform") return meta.platform || "—";
+    if (node.type === "scope") return meta.scope || "—";
+    return meta.platform || "—";
+  }
+
+  function renderList() {
+    if (!els.listBody || !els.listSummary || !state.payload) return;
+    const visibility = getNodeVisibility();
+    const visibleIds = visibility.visibleIds;
+    const visibleNodes = state.nodes
+      .filter((node) => visibleIds.has(node.id))
+      .sort((left, right) => {
+        const failureOrder = Number(nodeStatusKind(right) === "failure") - Number(nodeStatusKind(left) === "failure");
+        return failureOrder || String(left.label || "").localeCompare(String(right.label || ""));
+      });
+    const visibleEdges = (state.payload.edges || []).filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target));
+    els.listSummary.textContent = t("js.graph.list.summary", {
+      value0: visibleNodes.length,
+      value1: visibleEdges.length,
     });
-    if (!query) return new Set(initial.map((node) => node.id));
-    const matchedIds = new Set(initial.map((node) => node.id));
-    const ids = new Set(matchedIds);
-    (state.payload?.edges || []).forEach((edge) => {
-      if (matchedIds.has(edge.source)) {
-        const target = state.nodeMap.get(edge.target);
-        if (target && state.filters.has(target.type)) ids.add(edge.target);
+    els.listBody.replaceChildren();
+    const fragment = document.createDocumentFragment();
+    visibleNodes.forEach((node) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      const searchClass = visibility.query
+        ? (visibility.matchedIds.has(node.id) ? " is-search-match" : " is-search-context")
+        : "";
+      button.className = `graph-list-row${state.selectedId === node.id ? " is-selected" : ""}${searchClass}`;
+      button.dataset.listNodeId = node.id;
+      button.setAttribute("aria-label", `${node.label || "—"} · ${t(typeLabels[node.type] || "js.graph.type.node")}`);
+      const visual = nodeVisual(node);
+      const icon = document.createElement("span");
+      icon.className = `graph-list-icon graph-list-icon-${node.type}`;
+      icon.style.setProperty("--list-node-color", visual.fill);
+      icon.innerHTML = `<i class="bi ${icons[node.type] || "bi-circle"}" aria-hidden="true"></i>`;
+      const content = document.createElement("span");
+      content.className = "graph-list-content";
+      const title = document.createElement("span");
+      title.className = "graph-list-title";
+      const name = document.createElement("strong");
+      name.textContent = node.label || "—";
+      const type = document.createElement("small");
+      type.textContent = t(typeLabels[node.type] || "js.graph.type.node");
+      title.append(name, type);
+      if (visibility.query) {
+        const matchKind = document.createElement("small");
+        matchKind.className = "graph-list-match-kind";
+        matchKind.textContent = t(
+          visibility.matchedIds.has(node.id) ? "js.graph.search.match" : "js.graph.search.context",
+        );
+        title.append(matchKind);
       }
-      if (matchedIds.has(edge.target)) {
-        const source = state.nodeMap.get(edge.source);
-        if (source && state.filters.has(source.type)) ids.add(edge.source);
-      }
+      const meta = document.createElement("span");
+      meta.className = "graph-list-meta";
+      meta.textContent = listMeta(node);
+      content.append(title, meta);
+      const aside = document.createElement("span");
+      aside.className = "graph-list-aside";
+      const status = document.createElement("span");
+      status.className = `graph-list-status graph-list-status-${nodeStatusKind(node)}`;
+      status.textContent = displayStatus(node);
+      const relations = document.createElement("small");
+      relations.textContent = `${nodeDegree(node.id, visibleIds)} ${t("js.graph.relation")}`;
+      aside.append(status, relations);
+      button.append(icon, content, aside);
+      fragment.appendChild(button);
     });
-    return ids;
+    els.listBody.appendChild(fragment);
+  }
+
+  function updateViewMode() {
+    const isList = state.view === "list";
+    chartElement.hidden = isList;
+    root.querySelector(".graph-canvas-grid")?.toggleAttribute("hidden", isList);
+    if (els.list) els.list.hidden = !isList;
+    root.querySelectorAll("[data-view-mode]").forEach((button) => {
+      const active = button.dataset.viewMode === state.view;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    const recenter = root.querySelector("[data-graph-recenter]");
+    if (recenter) recenter.hidden = isList;
+    if (isList) renderList();
+    else requestAnimationFrame(() => chart.resize());
   }
 
   function forceLayoutForNodeCount(nodeCount) {
@@ -279,19 +463,22 @@ window.NB.ready(function initGraphPage() {
       gravity: Number(interpolate(.14, .07).toFixed(2)),
       edgeLength: [Math.round(interpolate(55, 90)), Math.round(interpolate(110, 165))],
       friction: .18,
-      layoutAnimation: true,
+      layoutAnimation: motionEnabled(),
     };
   }
 
   function renderChart() {
     if (!state.payload) return;
+    updateSearchControl();
     updateSummary();
-    const visibleIds = visibleNodeSet();
+    const visibility = getNodeVisibility();
+    const visibleIds = visibility.visibleIds;
     const categories = nodeTypes.map((type) => ({ name: type }));
     const nodes = state.nodes
       .filter((node) => visibleIds.has(node.id))
       .map((node) => {
         const visual = nodeVisual(node);
+        const isSearchContext = visibility.contextIds.has(node.id);
         return {
           ...node,
           name: node.label,
@@ -304,11 +491,13 @@ window.NB.ready(function initGraphPage() {
             borderType: visual.borderType,
             shadowBlur: visual.shadowBlur,
             shadowColor: visual.shadowColor,
+            opacity: isSearchContext ? .58 : 1,
           },
           label: {
             show: true,
             color: isDark() ? "#e8eef8" : "#344963",
             fontSize: node.type === "device" ? 11 : 10,
+            fontWeight: visibility.matchedIds.has(node.id) && visibility.query ? 700 : 400,
             position: "bottom",
             distance: 6,
           },
@@ -333,8 +522,8 @@ window.NB.ready(function initGraphPage() {
 
     if (els.empty) els.empty.hidden = nodes.length > 0;
     chart.setOption({
-      animation: true,
-      animationDuration: 420,
+      animation: motionEnabled(),
+      animationDuration: motionEnabled() ? 420 : 0,
       animationEasing: "cubicOut",
       backgroundColor: "transparent",
       tooltip: {
@@ -375,6 +564,7 @@ window.NB.ready(function initGraphPage() {
     }, true);
     // 数据切换、筛选和字体加载都可能改变容器尺寸，确保力导向布局拿到最新尺寸。
     requestAnimationFrame(() => chart.resize());
+    renderList();
   }
 
   function detailRow(label, value) {
@@ -409,6 +599,8 @@ window.NB.ready(function initGraphPage() {
       state.selectedId = "";
       els.inspectorEmpty.hidden = false;
       els.inspectorContent.hidden = true;
+      renderList();
+      requestAnimationFrame(() => chart.resize());
       return;
     }
     state.selectedId = node.id;
@@ -484,6 +676,8 @@ window.NB.ready(function initGraphPage() {
       els.inspectorLink.hidden = true;
       els.inspectorLink.removeAttribute("href");
     }
+    renderList();
+    requestAnimationFrame(() => chart.resize());
   }
 
   function selectNode(node) {
@@ -515,6 +709,8 @@ window.NB.ready(function initGraphPage() {
       button.classList.toggle("is-active", active);
       button.setAttribute("aria-selected", active ? "true" : "false");
     });
+    const activeModeButton = root.querySelector(`[data-mode="${state.mode}"]`);
+    root.querySelector("[role=tabpanel]")?.setAttribute("aria-labelledby", activeModeButton?.id || "");
 
     const query = new URLSearchParams({ mode: state.mode, days: String(state.days) });
     const result = await window.NB.api.request(`${endpoint}?${query.toString()}`);
@@ -536,10 +732,12 @@ window.NB.ready(function initGraphPage() {
     state.nodes.forEach((node) => state.nodeMap.set(node.id, node));
     makeFilterList();
     updateTruncation();
+    updateAnomalyControl();
     showLoading(false);
     setStatus(t("js.graph.ready"), "ready");
     renderChart();
     renderInspector(null);
+    updateViewMode();
   }
 
   function updateTruncation() {
@@ -557,6 +755,16 @@ window.NB.ready(function initGraphPage() {
 
   els.search?.addEventListener("input", (event) => {
     state.search = String(event.target.value || "");
+    renderChart();
+  });
+  els.searchContext?.addEventListener("click", () => {
+    state.searchContext = !state.searchContext;
+    updateSearchControl();
+    renderChart();
+  });
+  els.anomalyFocus?.addEventListener("click", () => {
+    state.anomalyFocus = !state.anomalyFocus;
+    updateAnomalyControl();
     renderChart();
   });
   els.days?.addEventListener("input", (event) => {
@@ -578,17 +786,34 @@ window.NB.ready(function initGraphPage() {
   });
   root.querySelector("[data-graph-reset]")?.addEventListener("click", () => {
     state.search = "";
+    state.searchContext = true;
+    state.anomalyFocus = false;
     if (els.search) els.search.value = "";
     state.filters.clear();
     makeFilterList();
+    updateAnomalyControl();
     renderChart();
     renderInspector(null);
   });
   root.querySelector("[data-graph-recenter]")?.addEventListener("click", () => {
+    if (state.view === "list") return;
     chart.dispatchAction({ type: "restore" });
     renderChart();
+    requestAnimationFrame(() => chart.resize());
   });
   root.querySelector("[data-inspector-close]")?.addEventListener("click", () => renderInspector(null));
+  root.querySelectorAll("[data-view-mode]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.view = button.dataset.viewMode === "list" ? "list" : "graph";
+      updateViewMode();
+    });
+  });
+  els.listBody?.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-list-node-id]");
+    if (!button) return;
+    const node = state.nodeMap.get(button.dataset.listNodeId);
+    if (node) selectNode(node);
+  });
   document.querySelectorAll("[data-mode]").forEach((button) => {
     button.addEventListener("click", () => loadGraph(button.dataset.mode || "resource"));
   });
@@ -603,6 +828,11 @@ window.NB.ready(function initGraphPage() {
       if (selected) renderInspector(selected);
     }
   });
+  if (typeof ResizeObserver === "function") {
+    const resizeObserver = new ResizeObserver(() => chart.resize());
+    const stage = root.querySelector(".graph-stage");
+    if (stage) resizeObserver.observe(stage);
+  }
   window.addEventListener("resize", () => chart.resize());
   window.addEventListener("themeChanged", () => renderChart());
   document.addEventListener("keydown", (event) => {

@@ -3,7 +3,7 @@
 {% set page_subtitle = _('page.graph.subtitle') %}
 
 {% block head %}
-  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-16" rel="stylesheet" />
+  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-19" rel="stylesheet" />
 {% endblock %}
 
 {% block content %}
@@ -15,11 +15,11 @@
         </div>
 
         <div class="graph-control-mode" role="tablist" aria-label="{{ _('graph.mode.switch') }}">
-          <button class="graph-mode-button is-active" type="button" role="tab" aria-selected="true" data-mode="resource">
+          <button id="graph-mode-resource" class="graph-mode-button is-active" type="button" role="tab" aria-selected="true" aria-controls="graph-stage" data-mode="resource">
             <span class="graph-mode-icon"><i class="bi bi-diagram-3"></i></span>
             <span><strong>{{ _('graph.mode.resource') }}</strong><small>{{ _('graph.mode.resource.short') }}</small></span>
           </button>
-          <button class="graph-mode-button" type="button" role="tab" aria-selected="false" data-mode="trace">
+          <button id="graph-mode-trace" class="graph-mode-button" type="button" role="tab" aria-selected="false" aria-controls="graph-stage" data-mode="trace">
             <span class="graph-mode-icon graph-mode-icon-trace"><i class="bi bi-bezier2"></i></span>
             <span><strong>{{ _('graph.mode.trace') }}</strong><small>{{ _('graph.mode.trace.short') }}</small></span>
           </button>
@@ -29,6 +29,12 @@
           <i class="bi bi-search"></i>
           <input type="search" autocomplete="off" data-graph-search placeholder="{{ _('graph.controls.search_placeholder') }}" aria-label="{{ _('graph.controls.search') }}" />
         </label>
+        <div class="graph-search-meta" data-search-meta hidden>
+          <span data-search-summary aria-live="polite"></span>
+          <button type="button" class="graph-search-context-toggle" data-search-context aria-pressed="true" data-label-context="{{ _('graph.controls.search_context') }}" data-label-matches="{{ _('graph.controls.search_matches_only') }}" hidden>
+            <i class="bi bi-diagram-2" aria-hidden="true"></i><span data-search-context-label>{{ _('graph.controls.search_matches_only') }}</span>
+          </button>
+        </div>
 
         <div class="graph-control-section" data-trace-control>
           <div class="graph-control-label"><span>{{ _('graph.controls.time_window') }}</span><strong data-window-label>{{ _('graph.controls.last_7_days') }}</strong></div>
@@ -55,7 +61,7 @@
         <div class="graph-control-note"><i class="bi bi-shield-check"></i><span>{{ _('graph.controls.permission_note') }}</span></div>
       </aside>
 
-      <main class="graph-stage">
+      <main class="graph-stage" id="graph-stage" role="tabpanel" aria-labelledby="graph-mode-resource">
         <div class="graph-stage-header">
           <div>
             <h2 data-stage-title>{{ _('graph.mode.resource.title') }}</h2>
@@ -67,10 +73,23 @@
             <span><strong data-summary-value="failures">—</strong><small>{{ _('graph.summary.failures') }}</small></span>
           </div>
           <div class="graph-stage-actions">
-            <button class="graph-stage-tool graph-stage-tool-primary" type="button" data-graph-recenter title="{{ _('graph.controls.recenter') }}">
+            <button type="button" class="graph-stage-tool graph-anomaly-toggle graph-anomaly-stage-toggle" data-anomaly-focus aria-pressed="false" title="{{ _('graph.controls.anomaly_focus_hint') }}">
+              <span class="graph-anomaly-icon"><i class="bi bi-exclamation-diamond" aria-hidden="true"></i></span>
+              <span class="graph-anomaly-copy"><strong>{{ _('graph.controls.anomaly_focus') }}</strong></span>
+              <span class="graph-anomaly-count" data-anomaly-count>—</span>
+            </button>
+            <div class="graph-view-toggle" role="group" aria-label="{{ _('graph.controls.view') }}">
+              <button type="button" class="graph-view-button is-active" data-view-mode="graph" aria-pressed="true">
+                <i class="bi bi-diagram-3" aria-hidden="true"></i><span>{{ _('graph.controls.graph_view') }}</span>
+              </button>
+              <button type="button" class="graph-view-button" data-view-mode="list" aria-pressed="false">
+                <i class="bi bi-list-ul" aria-hidden="true"></i><span>{{ _('graph.controls.list_view') }}</span>
+              </button>
+            </div>
+            <button class="graph-stage-tool graph-stage-tool-primary" type="button" data-graph-recenter title="{{ _('graph.controls.recenter_hint') }}">
               <i class="bi bi-bullseye" aria-hidden="true"></i><span>{{ _('graph.controls.recenter') }}</span>
             </button>
-            <button class="graph-stage-tool" type="button" data-graph-reset title="{{ _('graph.controls.reset') }}">
+            <button class="graph-stage-tool" type="button" data-graph-reset title="{{ _('graph.controls.reset_hint') }}">
               <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>{{ _('graph.controls.reset') }}</span>
             </button>
           </div>
@@ -78,11 +97,15 @@
         <div class="graph-canvas-shell">
           <div id="graph-chart" class="graph-canvas" role="img" aria-label="{{ _('graph.canvas.aria') }}"></div>
           <div class="graph-canvas-grid"></div>
+          <section class="graph-list-shell" data-graph-list hidden aria-label="{{ _('graph.list.aria') }}">
+            <div class="graph-list-summary" data-graph-list-summary></div>
+            <div class="graph-list-body" data-graph-list-body role="list"></div>
+          </section>
           <div class="graph-loading" data-graph-loading><span class="graph-spinner"></span><strong>{{ _('graph.status.loading') }}</strong><span>{{ _('graph.status.loading_hint') }}</span></div>
           <div class="graph-empty" data-graph-empty hidden><i class="bi bi-diagram-3"></i><strong>{{ _('graph.empty.title') }}</strong><span>{{ _('graph.empty.description') }}</span></div>
         </div>
         <div class="graph-stage-footer">
-          <span class="graph-data-status" data-graph-status><i class="bi bi-dot"></i>{{ _('graph.status.waiting') }}</span>
+          <span class="graph-data-status" data-graph-status aria-live="polite" aria-atomic="true"><i class="bi bi-dot"></i>{{ _('graph.status.waiting') }}</span>
           <span class="graph-data-truncation" data-graph-truncation hidden></span>
           <span class="graph-stage-footer-hint"><i class="bi bi-mouse2 me-1"></i>{{ _('graph.canvas.interaction_hint') }}</span>
         </div>
@@ -108,5 +131,5 @@
 
 {% block scripts %}
   <script src="/static/js/echarts.min.js"></script>
-  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-14"></script>
+  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-19"></script>
 {% endblock %}
