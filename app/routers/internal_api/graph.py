@@ -21,6 +21,11 @@ def api_graph(
     request: Request,
     mode: str = "resource",
     days: int = 7,
+    run_id: str | None = None,
+    group_id: int | None = None,
+    platform: str | None = None,
+    detail: bool = False,
+    query: str | None = None,
     session: Session = Depends(get_session),
 ):
     _require_any_permission(
@@ -44,4 +49,9 @@ def api_graph(
         can_backups=has_permission(user, "backups.view"),
         can_schedules=has_permission(user, "schedules.view"),
         locale=getattr(request.state, "locale", "zh-CN"),
+        focus_run_id=run_id,
+        focus_group_id=group_id,
+        focus_platform=platform,
+        detail=detail,
+        query=query,
     )

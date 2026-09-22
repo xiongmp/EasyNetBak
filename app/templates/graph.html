@@ -3,7 +3,7 @@
 {% set page_subtitle = _('page.graph.subtitle') %}
 
 {% block head %}
-  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-19" rel="stylesheet" />
+  <link href="/static/css/pages/graph.css?v={{ app_version }}-graph-24" rel="stylesheet" />
 {% endblock %}
 
 {% block content %}
@@ -51,6 +51,19 @@
           <div class="graph-control-label"><span>{{ _('graph.legend.title') }}</span></div>
           <div class="graph-legend-subtitle">{{ _('graph.legend.node_types') }}</div>
           <div class="graph-legend-grid" data-graph-legend-types></div>
+          <div class="graph-legend-subtitle graph-legend-status-title">{{ _('graph.legend.relations') }}</div>
+          <div class="graph-legend-grid graph-legend-relation-grid">
+            <span><i class="legend-line legend-line-contains"></i>{{ _('graph.edge.contains') }}</span>
+            <span><i class="legend-line legend-line-targets"></i>{{ _('graph.edge.targets') }}</span>
+            <span><i class="legend-line legend-line-starts-run"></i>{{ _('graph.edge.starts_run') }}</span>
+            <span><i class="legend-line legend-line-runs-on"></i>{{ _('graph.edge.runs_on') }}</span>
+            <span><i class="legend-line legend-line-produces-backup"></i>{{ _('graph.edge.produces_backup') }}</span>
+            <span><i class="legend-line legend-line-run-backup"></i>{{ _('graph.edge.backup') }}</span>
+            <span><i class="legend-line legend-line-actual-template"></i>{{ _('graph.edge.actual_template') }}</span>
+            <span><i class="legend-line legend-line-default-template"></i>{{ _('graph.edge.default_template') }}</span>
+            <span><i class="legend-line legend-line-aggregate"></i>{{ _('graph.edge.aggregates') }}</span>
+            <span><i class="legend-line legend-line-includes-device"></i>{{ _('graph.edge.includes_device') }}</span>
+          </div>
           <div class="graph-legend-subtitle graph-legend-status-title">{{ _('graph.legend.status') }}</div>
           <div class="graph-legend-grid graph-legend-status-grid">
             <span><i class="legend-status-dot legend-status-success"></i>{{ _('graph.legend.success') }}</span>
@@ -89,14 +102,18 @@
             <button class="graph-stage-tool graph-stage-tool-primary" type="button" data-graph-recenter title="{{ _('graph.controls.recenter_hint') }}">
               <i class="bi bi-bullseye" aria-hidden="true"></i><span>{{ _('graph.controls.recenter') }}</span>
             </button>
+            <button class="graph-stage-tool" type="button" data-graph-overview hidden>
+              <i class="bi bi-arrow-left" aria-hidden="true"></i><span>{{ _('js.graph.back_to_overview') }}</span>
+            </button>
             <button class="graph-stage-tool" type="button" data-graph-reset title="{{ _('graph.controls.reset_hint') }}">
               <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>{{ _('graph.controls.reset') }}</span>
             </button>
           </div>
         </div>
         <div class="graph-canvas-shell">
-          <div id="graph-chart" class="graph-canvas" role="img" aria-label="{{ _('graph.canvas.aria') }}"></div>
+          <div id="graph-chart" class="graph-canvas" role="img" aria-describedby="graph-a11y-summary" aria-label="{{ _('graph.canvas.aria') }}"></div>
           <div class="graph-canvas-grid"></div>
+          <p id="graph-a11y-summary" class="visually-hidden" data-graph-a11y-summary></p>
           <section class="graph-list-shell" data-graph-list hidden aria-label="{{ _('graph.list.aria') }}">
             <div class="graph-list-summary" data-graph-list-summary></div>
             <div class="graph-list-body" data-graph-list-body role="list"></div>
@@ -123,6 +140,7 @@
           <dl class="graph-detail-list" data-inspector-details></dl>
           <div class="graph-inspector-events" data-inspector-events hidden><div class="graph-control-label"><span>{{ _('graph.inspector.timeline') }}</span></div><div data-inspector-event-list></div></div>
           <a class="btn btn-primary w-100 graph-inspector-link" data-inspector-link href="#" hidden>{{ _('graph.inspector.open') }}<i class="bi bi-arrow-up-right ms-2"></i></a>
+          <button type="button" class="btn btn-outline-primary w-100 graph-inspector-expand" data-inspector-expand hidden>{{ _('graph.inspector.expand') }}<i class="bi bi-arrows-angle-expand ms-2"></i></button>
         </div>
       </aside>
     </section>
@@ -131,5 +149,5 @@
 
 {% block scripts %}
   <script src="/static/js/echarts.min.js"></script>
-  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-19"></script>
+  <script src="/static/js/pages/graph.js?v={{ app_version }}-graph-32"></script>
 {% endblock %}
