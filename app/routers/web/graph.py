@@ -10,7 +10,7 @@ from app.routers.web_context import _layout_context, templates
 router = APIRouter(tags=["关系图谱 (Graph)"])
 
 
-@router.get("/graph", summary="关系图谱页面", description="查看设备资源关系和备份任务追踪图谱")
+@router.get("/graph", summary="关系图谱页面", description="查看设备资源关系图谱")
 def graph_page(request: Request):
     if not _current_user(request):
         return RedirectResponse(url="/login", status_code=303)

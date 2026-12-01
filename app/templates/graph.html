@@ -14,17 +14,6 @@
           <div><h2>{{ _('graph.controls.title') }}</h2></div>
         </div>
 
-        <div class="graph-control-mode" role="tablist" aria-label="{{ _('graph.mode.switch') }}">
-          <button id="graph-mode-resource" class="graph-mode-button is-active" type="button" role="tab" aria-selected="true" aria-controls="graph-stage" data-mode="resource">
-            <span class="graph-mode-icon"><i class="bi bi-diagram-3"></i></span>
-            <span><strong>{{ _('graph.mode.resource') }}</strong><small>{{ _('graph.mode.resource.short') }}</small></span>
-          </button>
-          <button id="graph-mode-trace" class="graph-mode-button" type="button" role="tab" aria-selected="false" aria-controls="graph-stage" data-mode="trace">
-            <span class="graph-mode-icon graph-mode-icon-trace"><i class="bi bi-bezier2"></i></span>
-            <span><strong>{{ _('graph.mode.trace') }}</strong><small>{{ _('graph.mode.trace.short') }}</small></span>
-          </button>
-        </div>
-
         <label class="graph-search-field">
           <i class="bi bi-search"></i>
           <input type="search" autocomplete="off" data-graph-search placeholder="{{ _('graph.controls.search_placeholder') }}" aria-label="{{ _('graph.controls.search') }}" />
@@ -34,12 +23,6 @@
           <button type="button" class="graph-search-context-toggle" data-search-context aria-pressed="true" data-label-context="{{ _('graph.controls.search_context') }}" data-label-matches="{{ _('graph.controls.search_matches_only') }}" hidden>
             <i class="bi bi-diagram-2" aria-hidden="true"></i><span data-search-context-label>{{ _('graph.controls.search_matches_only') }}</span>
           </button>
-        </div>
-
-        <div class="graph-control-section" data-trace-control>
-          <div class="graph-control-label"><span>{{ _('graph.controls.time_window') }}</span><strong data-window-label>{{ _('graph.controls.last_7_days') }}</strong></div>
-          <input class="graph-range" type="range" min="7" max="30" step="1" value="7" data-graph-days aria-label="{{ _('graph.controls.time_window') }}" />
-          <div class="graph-range-labels"><span>7d</span><span>30d</span></div>
         </div>
 
         <div class="graph-control-section">
@@ -55,14 +38,10 @@
           <div class="graph-legend-grid graph-legend-relation-grid">
             <span><i class="legend-line legend-line-contains"></i>{{ _('graph.edge.contains') }}</span>
             <span><i class="legend-line legend-line-targets"></i>{{ _('graph.edge.targets') }}</span>
-            <span><i class="legend-line legend-line-starts-run"></i>{{ _('graph.edge.starts_run') }}</span>
-            <span><i class="legend-line legend-line-runs-on"></i>{{ _('graph.edge.runs_on') }}</span>
             <span><i class="legend-line legend-line-produces-backup"></i>{{ _('graph.edge.produces_backup') }}</span>
-            <span><i class="legend-line legend-line-run-backup"></i>{{ _('graph.edge.backup') }}</span>
             <span><i class="legend-line legend-line-actual-template"></i>{{ _('graph.edge.actual_template') }}</span>
             <span><i class="legend-line legend-line-default-template"></i>{{ _('graph.edge.default_template') }}</span>
             <span><i class="legend-line legend-line-aggregate"></i>{{ _('graph.edge.aggregates') }}</span>
-            <span><i class="legend-line legend-line-includes-device"></i>{{ _('graph.edge.includes_device') }}</span>
           </div>
           <div class="graph-legend-subtitle graph-legend-status-title">{{ _('graph.legend.status') }}</div>
           <div class="graph-legend-grid graph-legend-status-grid">
@@ -74,10 +53,10 @@
         <div class="graph-control-note"><i class="bi bi-shield-check"></i><span>{{ _('graph.controls.permission_note') }}</span></div>
       </aside>
 
-      <main class="graph-stage" id="graph-stage" role="tabpanel" aria-labelledby="graph-mode-resource">
+      <main class="graph-stage" id="graph-stage" role="tabpanel" aria-labelledby="graph-stage-title">
         <div class="graph-stage-header">
           <div>
-            <h2 data-stage-title>{{ _('graph.mode.resource.title') }}</h2>
+            <h2 id="graph-stage-title" data-stage-title>{{ _('graph.mode.resource.title') }}</h2>
           </div>
           <div class="graph-summary-inline graph-summary-stage" aria-label="{{ _('graph.summary.title') }}">
             <span><strong data-summary-value="primary">—</strong><small>{{ _('graph.summary.nodes') }}</small></span>
@@ -103,7 +82,7 @@
               <i class="bi bi-bullseye" aria-hidden="true"></i><span>{{ _('graph.controls.recenter') }}</span>
             </button>
             <button class="graph-stage-tool" type="button" data-graph-overview hidden>
-              <i class="bi bi-arrow-left" aria-hidden="true"></i><span>{{ _('js.graph.back_to_overview') }}</span>
+              <i class="bi bi-arrow-left" aria-hidden="true"></i><span>{{ _('js.graph.back_to_resource_overview') }}</span>
             </button>
             <button class="graph-stage-tool" type="button" data-graph-reset title="{{ _('graph.controls.reset_hint') }}">
               <i class="bi bi-arrow-counterclockwise" aria-hidden="true"></i><span>{{ _('graph.controls.reset') }}</span>
@@ -138,7 +117,6 @@
           <div class="graph-inspector-topline"><span class="graph-panel-kicker" data-inspector-type>{{ _('graph.inspector.node') }}</span><button type="button" class="graph-close-button" data-inspector-close aria-label="{{ _('graph.inspector.close') }}"><i class="bi bi-x-lg"></i></button></div>
           <div class="graph-inspector-title-row"><span class="graph-inspector-node-icon" data-inspector-icon><i class="bi bi-circle"></i></span><div><h2 data-inspector-title>—</h2><span class="graph-inspector-status" data-inspector-status>—</span></div></div>
           <dl class="graph-detail-list" data-inspector-details></dl>
-          <div class="graph-inspector-events" data-inspector-events hidden><div class="graph-control-label"><span>{{ _('graph.inspector.timeline') }}</span></div><div data-inspector-event-list></div></div>
           <a class="btn btn-primary w-100 graph-inspector-link" data-inspector-link href="#" hidden>{{ _('graph.inspector.open') }}<i class="bi bi-arrow-up-right ms-2"></i></a>
           <button type="button" class="btn btn-outline-primary w-100 graph-inspector-expand" data-inspector-expand hidden>{{ _('graph.inspector.expand') }}<i class="bi bi-arrows-angle-expand ms-2"></i></button>
         </div>

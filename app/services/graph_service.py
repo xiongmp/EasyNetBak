@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
-from uuid import UUID
-
 from sqlmodel import Session, select
 
 from app import crud
@@ -11,24 +9,15 @@ from app.i18n import translate
 from app.models import (
     BackupRecord,
     BackupSchedule,
-    BackupScheduleRun,
-    BackupScheduleRunItem,
     BackupTemplate,
     Device,
     DeviceGroup,
-    TaskEvent,
 )
 from app.scheduler import resolve_schedule_device_ids
 from app.services import task_state_service
 from app.services.backup_error_service import localize_backup_error_message
 
 
-GRAPH_MAX_RECENT_RUNS = 240
-# Device-level force layouts stop being useful once a run becomes large. Keep
-# this as the detail threshold, not as a silent truncation limit: large runs
-# are represented by aggregate nodes and only their anomalies are expanded.
-GRAPH_MAX_ITEMS_PER_RUN = 160
-GRAPH_MAX_ANOMALY_DEVICES_PER_RUN = 48
 # Resource graphs have no natural run boundary, so choose the representation
 # from an estimated node/edge budget instead of a device-count switch. The
 # aggregate node is still part of the graph and can be expanded into the same
@@ -39,7 +28,6 @@ GRAPH_RESOURCE_DETAIL_NODE_BUDGET = 520
 GRAPH_RESOURCE_DETAIL_EDGE_BUDGET = 1800
 GRAPH_RESOURCE_MIN_REAL_DEVICES = 24
 GRAPH_RESOURCE_MAX_REAL_DEVICES = 128
-GRAPH_MAX_TASK_EVENTS = 1600
 GRAPH_MAX_ERROR_LENGTH = 240
 GRAPH_FAILURE_STATUSES = {"failed", "partial_failed", "cancelled", "aborted", "revoked", "error"}
 GRAPH_FAILURE_NODE_STATUSES = GRAPH_FAILURE_STATUSES | {"offline"}
@@ -152,46 +140,6 @@ def _group_root_id(device: Device, *, group_by_id: dict[int, DeviceGroup]) -> in
             return current_id
         current_id = int(group.parent_id)
     return current_id
-
-
-def _trace_bucket(
-    device: Device,
-    *,
-    context: dict[str, Any],
-    prefer_platform: bool = False,
-) -> tuple[str, str, str, int | None, str | None]:
-    """Return a stable aggregate bucket for a device in a large run."""
-    locale = str(context["locale"] or "zh-CN")
-    group_by_id: dict[int, DeviceGroup] = context["group_by_id"]
-    visible_group_ids = {int(group.id) for group in context["groups"] if group.id}
-    root_group_id = _group_root_id(device, group_by_id=group_by_id)
-    if not prefer_platform and context["can_groups"] and root_group_id in visible_group_ids:
-        group = group_by_id[root_group_id]
-        return ("group", str(root_group_id), group.name, root_group_id, None)
-
-    platform = (device.platform or "").strip()
-    if platform:
-        return ("platform", platform.lower(), platform, None, platform)
-    return (
-        "scope",
-        "unassigned",
-        translate(locale, "graph.scope.unassigned_devices"),
-        None,
-        None,
-    )
-
-
-def _trace_item_is_failure(
-    item: BackupScheduleRunItem,
-    *,
-    device_by_id: dict[int, Device],
-    records_by_id: dict[Any, BackupRecord],
-) -> bool:
-    device = device_by_id.get(int(item.device_id or 0))
-    if device and _status_for_device(device) == "offline":
-        return True
-    record = records_by_id.get(item.backup_id) if item.backup_id else None
-    return bool(record and _is_failure_status(record.status))
 
 
 def _aggregate_status(
@@ -1484,574 +1432,9 @@ def _build_resource_graph(
     return payload
 
 
-def _build_trace_graph(
-    context: dict[str, Any],
-    *,
-    days: int,
-    focus_run_id: UUID | None = None,
-    focus_group_id: int | None = None,
-    focus_platform: str | None = None,
-    detail: bool = False,
-) -> dict[str, Any]:
-    session: Session = context["session"]
-    locale = str(context["locale"] or "zh-CN")
-    nodes: dict[str, dict[str, Any]] = {}
-    edges: dict[str, dict[str, Any]] = {}
-    schedules: list[BackupSchedule] = context["schedules"]
-    schedule_ids = [int(schedule.id) for schedule in schedules if schedule.id]
-    schedule_by_id = {int(schedule.id): schedule for schedule in schedules if schedule.id}
-    device_by_id: dict[int, Device] = context["device_by_id"]
-
-    threshold = datetime.utcnow() - timedelta(days=max(1, int(days)))
-    visible_run_schedule_ids = [*schedule_ids, 0]
-    if focus_run_id is not None:
-        run_statement = select(BackupScheduleRun).where(BackupScheduleRun.id == focus_run_id)
-        run_statement = run_statement.where(BackupScheduleRun.schedule_id.in_(visible_run_schedule_ids))
-        fetched_runs = list(session.exec(run_statement.limit(1)))
-    else:
-        fetched_runs = list(
-            session.exec(
-                select(BackupScheduleRun)
-                .where(BackupScheduleRun.schedule_id.in_(visible_run_schedule_ids))
-                .where(BackupScheduleRun.started_at >= threshold)
-                .order_by(BackupScheduleRun.started_at.desc())
-                .limit(GRAPH_MAX_RECENT_RUNS + 1)
-            )
-        )
-    runs_truncated = len(fetched_runs) > GRAPH_MAX_RECENT_RUNS
-    runs = fetched_runs[:GRAPH_MAX_RECENT_RUNS]
-    run_ids = [run.id for run in runs if run.id]
-    items = (
-        list(
-            session.exec(
-                select(BackupScheduleRunItem).where(BackupScheduleRunItem.run_id.in_(run_ids))
-            )
-        )
-        if run_ids
-        else []
-    )
-    items_by_run: dict[Any, list[BackupScheduleRunItem]] = {}
-    for item in items:
-        items_by_run.setdefault(item.run_id, []).append(item)
-
-    backup_ids = [item.backup_id for item in items if item.backup_id]
-    records = (
-        list(session.exec(select(BackupRecord).where(BackupRecord.id.in_(backup_ids))))
-        if backup_ids and context["can_backups"]
-        else []
-    )
-    records_by_id = {record.id: record for record in records if record.id}
-    record_ids = [str(record.id) for record in records if record.id]
-    events = (
-        list(
-            session.exec(
-                select(TaskEvent)
-                .where(TaskEvent.record_id.in_(record_ids))
-                .order_by(TaskEvent.created_at.desc())
-                .limit(GRAPH_MAX_TASK_EVENTS)
-            )
-        )
-        if record_ids
-        else []
-    )
-    events_by_record: dict[str, list[dict[str, Any]]] = {}
-    for event in events:
-        record_id = str(event.record_id or "")
-        if not record_id:
-            continue
-        bucket = events_by_record.setdefault(record_id, [])
-        if len(bucket) >= 6:
-            continue
-        bucket.append(
-            {
-                "event": event.event,
-                "created_at": _iso(event.created_at),
-                "success": event.success,
-                "failure_type": event.failure_type or "",
-                "storage_type": event.storage_type or "",
-            }
-        )
-
-    items_truncated = False
-    aggregated_run_count = 0
-    aggregated_device_ids: set[int] = set()
-    displayed_anomaly_device_ids: set[int] = set()
-    anomaly_device_ids: set[int] = set()
-    total_visible_device_ids: set[int] = set()
-
-    visible_focus_group_ids: set[int] | None = None
-    if focus_group_id is not None:
-        visible_group_ids = {int(group.id) for group in context["groups"] if group.id}
-        if focus_group_id not in visible_group_ids:
-            visible_focus_group_ids = set()
-        else:
-            visible_focus_group_ids = {
-                int(device.id)
-                for device in device_by_id.values()
-                if _group_root_id(device, group_by_id=context["group_by_id"]) == focus_group_id
-            }
-    normalized_platform = (focus_platform or "").strip().lower()
-
-    for run in runs:
-        if not run.id:
-            continue
-        run_id = str(run.id)
-        schedule_id = int(run.schedule_id)
-        status = str(run.status or "unknown")
-        run_items = [
-            item
-            for item in items_by_run.get(run.id, [])
-            if int(item.device_id or 0) in device_by_id
-        ]
-        if visible_focus_group_ids is not None:
-            run_items = [item for item in run_items if int(item.device_id or 0) in visible_focus_group_ids]
-        if normalized_platform:
-            run_items = [
-                item
-                for item in run_items
-                if (device_by_id[int(item.device_id)].platform or "").strip().lower() == normalized_platform
-            ]
-        if not run_items:
-            continue
-
-        total_visible_device_ids.update(int(item.device_id) for item in run_items if item.device_id)
-        aggregated = len(run_items) > GRAPH_MAX_ITEMS_PER_RUN and not detail
-        if aggregated:
-            aggregated_run_count += 1
-            aggregated_device_ids.update(int(item.device_id) for item in run_items if item.device_id)
-
-        visible_records = [
-            records_by_id.get(item.backup_id)
-            for item in run_items
-            if item.backup_id and context["can_backups"]
-        ]
-        visible_records = [record for record in visible_records if record is not None]
-        visible_success_count = (
-            sum(1 for record in visible_records if bool(record.success))
-            if context["can_backups"]
-            else None
-        )
-
-        failure_items = [
-            item
-            for item in run_items
-            if _trace_item_is_failure(item, device_by_id=device_by_id, records_by_id=records_by_id)
-        ]
-        anomaly_device_ids.update(int(item.device_id) for item in failure_items if item.device_id)
-        if aggregated:
-            displayed_run_items = failure_items[:GRAPH_MAX_ANOMALY_DEVICES_PER_RUN]
-            displayed_anomaly_device_ids.update(
-                int(item.device_id) for item in displayed_run_items if item.device_id
-            )
-            if len(failure_items) > len(displayed_run_items):
-                items_truncated = True
-        else:
-            # Keep failures at the front if a focused view still exceeds the
-            # detail threshold. The complete result remains available on the
-            # related task page.
-            ordered_items = failure_items + [item for item in run_items if item not in failure_items]
-            displayed_run_items = ordered_items[:GRAPH_MAX_ITEMS_PER_RUN]
-            if len(ordered_items) > len(displayed_run_items):
-                items_truncated = True
-        visible_fail_count = (
-            sum(
-                1
-                for record in visible_records
-                if not bool(record.success)
-                and str(record.status or "").lower() in GRAPH_FAILURE_STATUSES
-            )
-            if context["can_backups"]
-            else None
-        )
-
-        if schedule_id in schedule_by_id:
-            schedule_node_id = f"schedule:{schedule_id}"
-            _add_node(
-                nodes,
-                _node(
-                    schedule_node_id,
-                    "schedule",
-                    schedule_by_id[schedule_id].name,
-                    status="enabled" if schedule_by_id[schedule_id].enabled else "disabled",
-                    href=f"/schedules/{schedule_id}/stats",
-                    meta={
-                        "id": schedule_id,
-                        "crontab": schedule_by_id[schedule_id].crontab,
-                        "enabled": bool(schedule_by_id[schedule_id].enabled),
-                    },
-                ),
-            )
-        else:
-            schedule_node_id = "scope:manual"
-            _add_node(
-                nodes,
-                _node(
-                    schedule_node_id,
-                    "scope",
-                    translate(locale, "graph.scope.manual"),
-                    status="manual",
-                    href="/backups",
-                    meta={"scope": "manual"},
-                ),
-            )
-
-        _add_node(
-            nodes,
-            _node(
-                f"run:{run_id}",
-                "run",
-                run.started_at.strftime("%Y-%m-%d %H:%M"),
-                status=status,
-                href=(
-                    f"/schedules/{schedule_id}/stats?run_id={run_id}#schedule-run-{run_id}"
-                    if schedule_id
-                    else "/backups"
-                ),
-                meta={
-                    "id": run_id,
-                    "schedule_id": schedule_id,
-                    "schedule_name": (
-                        schedule_by_id[schedule_id].name
-                        if schedule_id in schedule_by_id
-                        else translate(locale, "graph.scope.manual")
-                    ),
-                    "trigger": run.trigger or "manual",
-                    "started_at": _iso(run.started_at),
-                    "finished_at": _iso(run.finished_at),
-                    "status": status,
-                    "status_label": task_state_service.get_schedule_run_status_label(status, locale),
-                    # Counts are derived from visible run items so a restricted
-                    # user never sees the full run totals for hidden devices.
-                    "total_devices": len(run_items),
-                    "success_count": visible_success_count,
-                    "fail_count": visible_fail_count,
-                    "error_message": (run.error_message or "")[:GRAPH_MAX_ERROR_LENGTH],
-                    "displayed_devices": len(displayed_run_items),
-                    "items_truncated": len(run_items) > GRAPH_MAX_ITEMS_PER_RUN,
-                },
-            ),
-        )
-        _add_edge(
-            edges,
-            _edge(
-                schedule_node_id,
-                f"run:{run_id}",
-                "starts_run",
-                label=translate(locale, "graph.edge.starts_run"),
-            ),
-        )
-
-        buckets: dict[tuple[str, str], dict[str, Any]] = {}
-        if aggregated:
-            prefer_platform = focus_group_id is not None
-            for item in run_items:
-                device = device_by_id.get(int(item.device_id or 0))
-                if not device:
-                    continue
-                bucket_type, bucket_key, bucket_label, group_id, platform = _trace_bucket(
-                    device,
-                    context=context,
-                    prefer_platform=prefer_platform,
-                )
-                bucket = buckets.setdefault(
-                    (bucket_type, bucket_key),
-                    {
-                        "type": bucket_type,
-                        "key": bucket_key,
-                        "label": bucket_label,
-                        "group_id": group_id,
-                        "platform": platform,
-                        "items": [],
-                    },
-                )
-                bucket["items"].append(item)
-
-            for bucket in buckets.values():
-                bucket_items = bucket["items"]
-                bucket_records = [
-                    records_by_id.get(item.backup_id)
-                    for item in bucket_items
-                    if item.backup_id and context["can_backups"]
-                ]
-                bucket_records = [record for record in bucket_records if record is not None]
-                bucket_failure_count = sum(1 for record in bucket_records if _is_failure_status(record.status))
-                bucket_offline_count = sum(
-                    1
-                    for item in bucket_items
-                    if device_by_id.get(int(item.device_id or 0))
-                    and _status_for_device(device_by_id[int(item.device_id)]) == "offline"
-                )
-                bucket_success_count = sum(1 for record in bucket_records if bool(record.success))
-                template_counts: dict[int, int] = {}
-                if context["can_templates"]:
-                    for record in bucket_records:
-                        if not record.template_id or int(record.template_id) not in context["template_by_id"]:
-                            continue
-                        template_id = int(record.template_id)
-                        template_counts[template_id] = template_counts.get(template_id, 0) + 1
-                cluster_id = f"cluster:{run_id}:{bucket['type']}:{bucket['key']}"
-                _add_node(
-                    nodes,
-                    _node(
-                        cluster_id,
-                        "cluster",
-                        bucket["label"],
-                        status=_aggregate_status(
-                            total=len(bucket_items),
-                            success_count=bucket_success_count,
-                            failure_count=bucket_failure_count,
-                            offline_count=bucket_offline_count,
-                        ),
-                        href=(
-                            f"/schedules/{schedule_id}/stats?run_id={run_id}#schedule-run-{run_id}"
-                            if schedule_id
-                            else "/backups"
-                        ),
-                        meta={
-                            "run_id": run_id,
-                            "started_at": _iso(run.started_at),
-                            "schedule_name": (
-                                schedule_by_id[schedule_id].name
-                                if schedule_id in schedule_by_id
-                                else translate(locale, "graph.scope.manual")
-                            ),
-                            "group_id": bucket["group_id"] or focus_group_id,
-                            "platform": bucket["platform"],
-                            "aggregate_kind": bucket["type"],
-                            "total_devices": len(bucket_items),
-                            "success_count": bucket_success_count,
-                            "fail_count": bucket_failure_count,
-                            "offline_count": bucket_offline_count,
-                            "displayed_devices": sum(
-                                1
-                                for item in displayed_run_items
-                                if item in bucket_items
-                            ),
-                        },
-                    ),
-                )
-                _add_edge(
-                    edges,
-                    _edge(
-                        f"run:{run_id}",
-                        cluster_id,
-                        "aggregates",
-                        label=translate(locale, "graph.edge.aggregates"),
-                        status=status,
-                    ),
-                )
-                for template_id, template_count in template_counts.items():
-                    template = context["template_by_id"].get(template_id)
-                    if not template:
-                        continue
-                    _add_node(
-                        nodes,
-                        _node(
-                            f"template:{template_id}",
-                            "template",
-                            template.name,
-                            href=f"/templates?edit={template_id}",
-                            meta={"id": template_id, "platform": template.platform},
-                        ),
-                    )
-                    _add_edge(
-                        edges,
-                        _edge(
-                            cluster_id,
-                            f"template:{template_id}",
-                            "uses_template",
-                            label=translate(locale, "graph.edge.actual_template"),
-                            meta={"record_count": template_count, "aggregated": True},
-                        ),
-                    )
-
-        for item in displayed_run_items:
-            device_id = int(item.device_id or 0)
-            device = device_by_id.get(device_id)
-            if not device:
-                continue
-            _add_node(
-                nodes,
-                _node(
-                    f"device:{device_id}",
-                    "device",
-                    device.name,
-                    status=_status_for_device(device),
-                    href=f"/devices/{device_id}",
-                    meta={
-                        "id": device_id,
-                        "host": device.host,
-                        "port": int(device.port or 0),
-                        "platform": device.platform,
-                        "reachability_error": device.reachability_error or "",
-                    },
-                ),
-            )
-            _add_edge(
-                edges,
-                _edge(
-                    f"run:{run_id}",
-                    f"device:{device_id}",
-                    "runs_on",
-                    label=translate(locale, "graph.edge.runs_on"),
-                    status=status,
-                ),
-            )
-
-            if aggregated:
-                bucket_type, bucket_key, _, _, _ = _trace_bucket(
-                    device,
-                    context=context,
-                    prefer_platform=focus_group_id is not None,
-                )
-                _add_edge(
-                    edges,
-                    _edge(
-                        f"cluster:{run_id}:{bucket_type}:{bucket_key}",
-                        f"device:{device_id}",
-                        "includes_device",
-                        label=translate(locale, "graph.edge.includes_device"),
-                        status=status,
-                    ),
-                )
-
-            if not context["can_backups"] or not item.backup_id:
-                continue
-            record = records_by_id.get(item.backup_id)
-            if not record or not record.id:
-                continue
-            record_id = str(record.id)
-            record_status = str(record.status or "unknown")
-            error_message = localize_backup_error_message(
-                record.error_message,
-                record.failure_type,
-                locale=locale,
-            )
-            _add_node(
-                nodes,
-                _node(
-                    f"backup:{record_id}",
-                    "backup",
-                    _backup_node_label(record, locale=locale),
-                    status=record_status,
-                    href=f"/backups?device_id={device_id}&backup_id={record_id}",
-                    meta={
-                        "id": record_id,
-                        "device_id": device_id,
-                        "device_name": device.name,
-                        "status": record_status,
-                        "status_label": _status_summary(record_status, locale=locale),
-                        "started_at": _iso(record.started_at),
-                        "finished_at": _iso(record.finished_at),
-                        "success": bool(record.success),
-                        "failure_type": record.failure_type or "",
-                        "error_message": error_message[:GRAPH_MAX_ERROR_LENGTH],
-                        "duration_seconds": record.duration_seconds,
-                        "events": events_by_record.get(record_id, []),
-                    },
-                ),
-            )
-            _add_edge(
-                edges,
-                _edge(
-                    f"device:{device_id}",
-                    f"backup:{record_id}",
-                    "produces_backup",
-                    label=translate(locale, "graph.edge.produces_backup"),
-                    status=record_status,
-                ),
-            )
-            # Keep the run-to-record ownership explicit. A device node is shared
-            # by multiple runs, so the device-to-backup edge alone is ambiguous.
-            _add_edge(
-                edges,
-                _edge(
-                    f"run:{run_id}",
-                    f"backup:{record_id}",
-                    "contains_backup",
-                    label=translate(locale, "graph.edge.backup"),
-                    status=record_status,
-                ),
-            )
-            if context["can_templates"] and record.template_id:
-                template = context["template_by_id"].get(int(record.template_id))
-                if template:
-                    template_id = int(template.id)
-                    _add_node(
-                        nodes,
-                        _node(
-                            f"template:{template_id}",
-                            "template",
-                            template.name,
-                            href=f"/templates?edit={template_id}",
-                            meta={"id": template_id, "platform": template.platform},
-                        ),
-                    )
-                    _add_edge(
-                        edges,
-                    _edge(
-                        f"backup:{record_id}",
-                        f"template:{template_id}",
-                        "uses_template",
-                        label=translate(locale, "graph.edge.actual_template"),
-                        ),
-                    )
-
-    failure_run_count = sum(
-        1
-        for node in nodes.values()
-        if node["type"] == "run" and node.get("status") in GRAPH_FAILURE_STATUSES
-    )
-    failure_backup_count = sum(
-        1
-        for node in nodes.values()
-        if node["type"] == "backup" and node.get("status") in GRAPH_FAILURE_STATUSES
-    )
-    failure_node_count = sum(
-        1 for node in nodes.values() if node.get("status") in GRAPH_FAILURE_NODE_STATUSES
-    )
-    return {
-        "nodes": list(nodes.values()),
-        "edges": list(edges.values()),
-        "summary": {
-            "runs": len([node for node in nodes.values() if node["type"] == "run"]),
-            "failures": failure_node_count,
-            "failure_runs": failure_run_count,
-            "failure_backups": failure_backup_count,
-            "devices": len([node for node in nodes.values() if node["type"] == "device"]),
-            "total_devices": len(total_visible_device_ids),
-            "displayed_devices": len([node for node in nodes.values() if node["type"] == "device"]),
-            "backups": len([node for node in nodes.values() if node["type"] == "backup"]),
-            "anomaly_devices": len(anomaly_device_ids),
-            "offline_devices": sum(
-                1 for node in nodes.values() if node["type"] == "device" and node.get("status") == "offline"
-            ),
-        },
-        "meta": {
-            "mode": "trace",
-            "window_days": max(1, int(days)),
-            "truncated": runs_truncated or items_truncated,
-            "aggregated": aggregated_run_count > 0,
-            "aggregated_run_count": aggregated_run_count,
-            "aggregated_device_count": len(aggregated_device_ids),
-            "displayed_anomaly_device_count": len(displayed_anomaly_device_ids),
-            "focus_run_id": str(focus_run_id) if focus_run_id else None,
-            "focus_group_id": focus_group_id,
-            "focus_platform": focus_platform or None,
-            "runs_truncated": runs_truncated,
-            "items_truncated": items_truncated,
-            "max_runs": GRAPH_MAX_RECENT_RUNS,
-            "max_items_per_run": GRAPH_MAX_ITEMS_PER_RUN,
-            "message": translate(locale, "graph.mode.trace.description"),
-        },
-    }
-
-
 def build_graph_payload(
     session: Session,
     *,
-    mode: str,
-    days: int = 7,
     allowed_group_ids: list[int] | None,
     can_devices: bool,
     can_groups: bool,
@@ -2059,16 +1442,11 @@ def build_graph_payload(
     can_backups: bool,
     can_schedules: bool,
     locale: str,
-    focus_run_id: str | None = None,
     focus_group_id: int | None = None,
     focus_platform: str | None = None,
     detail: bool = False,
     query: str | None = None,
 ) -> dict[str, Any]:
-    normalized_mode = (mode or "resource").strip().lower()
-    if normalized_mode not in {"resource", "trace"}:
-        normalized_mode = "resource"
-    normalized_days = max(1, min(int(days or 7), 30))
     context = _build_shared_context(
         session,
         allowed_group_ids=allowed_group_ids,
@@ -2080,30 +1458,14 @@ def build_graph_payload(
         locale=locale,
     )
     context["session"] = session
-    if normalized_mode == "trace":
-        parsed_focus_run_id: UUID | None = None
-        if focus_run_id:
-            try:
-                parsed_focus_run_id = UUID(str(focus_run_id))
-            except (TypeError, ValueError, AttributeError):
-                parsed_focus_run_id = None
-        payload = _build_trace_graph(
-            context,
-            days=normalized_days,
-            focus_run_id=parsed_focus_run_id,
-            focus_group_id=focus_group_id,
-            focus_platform=focus_platform,
-            detail=bool(detail),
-        )
-    else:
-        payload = _build_resource_graph(
-            context,
-            focus_group_id=focus_group_id,
-            focus_platform=focus_platform,
-            detail=bool(detail),
-            query=query or "",
-        )
-    payload["mode"] = normalized_mode
+    payload = _build_resource_graph(
+        context,
+        focus_group_id=focus_group_id,
+        focus_platform=focus_platform,
+        detail=bool(detail),
+        query=query or "",
+    )
+    payload["mode"] = "resource"
     payload["permissions"] = {
         "devices": can_devices,
         "groups": can_groups,

@@ -16,12 +16,9 @@ from app.services import graph_service
 router = APIRouter(tags=["关系图谱 (Graph)"])
 
 
-@router.get("/api/graph", summary="获取关系图谱数据", description="获取资源关系或任务追踪图谱数据")
+@router.get("/api/graph", summary="获取关系图谱数据", description="获取设备资源关系图谱数据")
 def api_graph(
     request: Request,
-    mode: str = "resource",
-    days: int = 7,
-    run_id: str | None = None,
     group_id: int | None = None,
     platform: str | None = None,
     detail: bool = False,
@@ -40,8 +37,6 @@ def api_graph(
     user = _current_user(request)
     return graph_service.build_graph_payload(
         session,
-        mode=mode,
-        days=days,
         allowed_group_ids=get_user_allowed_group_ids(user, session=session),
         can_devices=has_permission(user, "devices.view"),
         can_groups=has_permission(user, "groups.view"),
@@ -49,7 +44,6 @@ def api_graph(
         can_backups=has_permission(user, "backups.view"),
         can_schedules=has_permission(user, "schedules.view"),
         locale=getattr(request.state, "locale", "zh-CN"),
-        focus_run_id=run_id,
         focus_group_id=group_id,
         focus_platform=platform,
         detail=detail,

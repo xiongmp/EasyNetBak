@@ -12,8 +12,6 @@ window.NB.ready(function initGraphPage() {
   // hundreds of nodes. Labels and the accessible list remain DOM-based.
   const chart = echarts.init(chartElement, null, { renderer: "canvas", useDirtyRect: true });
   const state = {
-    mode: "resource",
-    days: 7,
     view: "graph",
     anomalyFocus: false,
     payload: null,
@@ -24,7 +22,7 @@ window.NB.ready(function initGraphPage() {
     searchContext: true,
     selectedId: "",
     selectedEdgeId: "",
-    scope: { runId: "", groupId: "", platform: "", detail: false, query: "" },
+    scope: { groupId: "", platform: "", detail: false, query: "" },
     positionCache: new Map(),
     searchRequestTimer: null,
     requestId: 0,
@@ -39,8 +37,6 @@ window.NB.ready(function initGraphPage() {
     searchSummary: root.querySelector("[data-search-summary]"),
     searchContext: root.querySelector("[data-search-context]"),
     searchContextLabel: root.querySelector("[data-search-context-label]"),
-    days: root.querySelector("[data-graph-days]"),
-    daysLabel: root.querySelector("[data-window-label]"),
     filters: root.querySelector("[data-graph-filters]"),
     inspectorEmpty: root.querySelector("[data-inspector-empty]"),
     inspectorContent: root.querySelector("[data-inspector-content]"),
@@ -49,8 +45,6 @@ window.NB.ready(function initGraphPage() {
     inspectorTitle: root.querySelector("[data-inspector-title]"),
     inspectorStatus: root.querySelector("[data-inspector-status]"),
     inspectorDetails: root.querySelector("[data-inspector-details]"),
-    inspectorEvents: root.querySelector("[data-inspector-events]"),
-    inspectorEventList: root.querySelector("[data-inspector-event-list]"),
     inspectorLink: root.querySelector("[data-inspector-link]"),
     inspectorExpand: root.querySelector("[data-inspector-expand]"),
     legendTypes: root.querySelector("[data-graph-legend-types]"),
@@ -59,22 +53,19 @@ window.NB.ready(function initGraphPage() {
     list: root.querySelector("[data-graph-list]"),
     listSummary: root.querySelector("[data-graph-list-summary]"),
     listBody: root.querySelector("[data-graph-list-body]"),
-    stageOverline: root.querySelector("[data-stage-overline]"),
     stageTitle: root.querySelector("[data-stage-title]"),
-    stageDescription: root.querySelector("[data-stage-description]"),
     truncation: root.querySelector("[data-graph-truncation]"),
     a11ySummary: root.querySelector("[data-graph-a11y-summary]"),
     graphViewButton: root.querySelector('[data-view-mode="graph"]'),
     overview: root.querySelector("[data-graph-overview]"),
   };
 
-  const nodeTypes = ["group", "device", "template", "schedule", "run", "backup", "platform", "scope", "cluster"];
+  const nodeTypes = ["group", "device", "template", "schedule", "backup", "platform", "scope", "cluster"];
   const colors = {
     group: "#8667d6",
     device: "#356df3",
     template: "#0d9a91",
     schedule: "#d99018",
-    run: "#b05ca6",
     backup: "#6b7d93",
     platform: "#5c8dae",
     scope: "#64748b",
@@ -83,21 +74,16 @@ window.NB.ready(function initGraphPage() {
   const relationStyles = {
     contains: { color: "#8667d6", type: "solid" },
     targets: { color: "#d99018", type: "dotted" },
-    starts_run: { color: "#b05ca6", type: "solid" },
-    runs_on: { color: "#356df3", type: "solid" },
     produces_backup: { color: "#6b7d93", type: "solid" },
-    contains_backup: { color: "#b05ca6", type: "dashed" },
     default_template: { color: "#8996a8", type: "dotted" },
     uses_template: { color: "#0d9a91", type: "solid" },
     aggregates: { color: "#e06c3b", type: "dashed" },
-    includes_device: { color: "#e06c3b", type: "dotted" },
   };
   const icons = {
     group: "bi-folder2-open",
     device: "bi-hdd-network",
     template: "bi-terminal",
     schedule: "bi-clock-history",
-    run: "bi-play-circle",
     backup: "bi-archive",
     platform: "bi-cpu",
     scope: "bi-collection",
@@ -108,25 +94,11 @@ window.NB.ready(function initGraphPage() {
     device: "js.graph.type.device",
     template: "js.graph.type.template",
     schedule: "js.graph.type.schedule",
-    run: "js.graph.type.run",
     backup: "js.graph.type.backup",
     platform: "js.graph.type.platform",
     scope: "js.graph.type.scope",
     cluster: "js.graph.type.cluster",
   };
-  const modeCopy = {
-    resource: {
-      label: "js.graph.mode.resource",
-      title: "js.graph.mode.resource.title",
-      description: "js.graph.mode.resource.description",
-    },
-    trace: {
-      label: "js.graph.mode.trace",
-      title: "js.graph.mode.trace.title",
-      description: "js.graph.mode.trace.description",
-    },
-  };
-
   const t = (key, params) => (window.NB && typeof window.NB.t === "function" ? window.NB.t(key, params) : key);
   const isDark = () => document.documentElement.getAttribute("data-bs-theme") === "dark";
   const motionEnabled = () => !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -143,24 +115,9 @@ window.NB.ready(function initGraphPage() {
     }).format(date);
   };
 
-  function updateModeCopy() {
-    const copy = modeCopy[state.mode];
-    if (!copy) return;
-    root.querySelectorAll("[data-trace-control]").forEach((element) => {
-      element.hidden = state.mode !== "trace";
-    });
-    if (els.stageOverline) els.stageOverline.textContent = t(copy.label);
-    if (els.stageTitle) els.stageTitle.textContent = t(copy.title);
-    if (els.stageDescription) els.stageDescription.textContent = t(copy.description);
-  }
-
-  function updateDaysLabel() {
-    if (els.daysLabel) els.daysLabel.textContent = t("js.graph.last_days", { value0: state.days });
-  }
-
   function updateScopeControl() {
     const scoped = Boolean(
-      state.scope.runId || state.scope.groupId || state.scope.platform,
+      state.scope.groupId || state.scope.platform,
     );
     if (els.overview) els.overview.hidden = !scoped;
   }
@@ -199,7 +156,7 @@ window.NB.ready(function initGraphPage() {
       && !state.anomalyFocus
       && filtersUnchanged
       && Number.isFinite(Number(state.payload.summary?.total_devices))
-      && (state.mode === "trace" || state.payload.meta?.aggregated)
+      && state.payload.meta?.aggregated
     ) {
       values.devices = Number(state.payload.summary.total_devices);
     }
@@ -352,7 +309,7 @@ window.NB.ready(function initGraphPage() {
 
   function nodeSize(node) {
     if (node.type === "device") return 20;
-    if (node.type === "run" || node.type === "backup") return 17;
+    if (node.type === "backup") return 17;
     if (node.type === "group" || node.type === "schedule") return 24;
     if (node.type === "cluster") return 28;
     return 18;
@@ -450,11 +407,6 @@ window.NB.ready(function initGraphPage() {
     if (node.type === "device") return meta.platform || meta.host || "—";
     if (node.type === "group") return meta.path || "—";
     if (node.type === "schedule") return meta.crontab || "—";
-    if (node.type === "run") {
-      const total = meta.total_devices || 0;
-      const schedule = meta.schedule_name || t("js.graph.manual_run");
-      return `${schedule} · ${meta.success_count == null ? "—" : meta.success_count}/${total} · ${formatDate(meta.started_at)}`;
-    }
     if (node.type === "backup") {
       const device = meta.device_name || t("js.graph.unknown_device");
       return `${device} · ${meta.failure_type || formatDate(meta.finished_at || meta.started_at)}`;
@@ -470,19 +422,6 @@ window.NB.ready(function initGraphPage() {
     return meta.platform || "—";
   }
 
-  function nodeTimestamp(node) {
-    const meta = node.meta || {};
-    const value = meta.finished_at || meta.started_at || meta.run_started_at;
-    if (!value) return 0;
-    const timestamp = Date.parse(value);
-    return Number.isFinite(timestamp) ? timestamp : 0;
-  }
-
-  function nodeTypeOrder(node) {
-    if (state.mode !== "trace") return 0;
-    return ({ run: 0, cluster: 1, backup: 2, device: 3, schedule: 4, scope: 5, template: 6 })[node.type] ?? 7;
-  }
-
   function renderList() {
     if (!els.listBody || !els.listSummary || !state.payload) return;
     const visibility = getNodeVisibility();
@@ -492,12 +431,6 @@ window.NB.ready(function initGraphPage() {
       .sort((left, right) => {
         const failureOrder = Number(nodeStatusKind(right) === "failure") - Number(nodeStatusKind(left) === "failure");
         if (failureOrder) return failureOrder;
-        if (state.mode === "trace") {
-          const timestampOrder = nodeTimestamp(right) - nodeTimestamp(left);
-          if (timestampOrder) return timestampOrder;
-          const typeOrder = nodeTypeOrder(left) - nodeTypeOrder(right);
-          if (typeOrder) return typeOrder;
-        }
         return String(left.label || "").localeCompare(String(right.label || ""));
       });
     const visibleEdges = (state.payload.edges || []).filter((edge) => visibleIds.has(edge.source) && visibleIds.has(edge.target));
@@ -804,18 +737,6 @@ window.NB.ready(function initGraphPage() {
       rows.push([t("js.graph.detail.crontab"), meta.crontab]);
       rows.push([t("js.graph.detail.enabled"), meta.enabled ? t("js.graph.enabled") : t("js.graph.disabled")]);
       if (meta.targets) rows.push([t("js.graph.detail.targets"), meta.targets.split("\n").join(", ")]);
-    } else if (node.type === "run") {
-      if (meta.schedule_name) rows.push([t("js.graph.detail.schedule"), meta.schedule_name]);
-      if (meta.trigger) rows.push([t("js.graph.detail.trigger"), meta.trigger]);
-      rows.push([t("js.graph.detail.started_at"), formatDate(meta.started_at)]);
-      rows.push([t("js.graph.detail.finished_at"), formatDate(meta.finished_at)]);
-      const successCount = meta.success_count == null
-        ? "—"
-        : `${meta.success_count} / ${meta.total_devices || 0}`;
-      const failCount = meta.fail_count == null ? "—" : meta.fail_count;
-      rows.push([t("js.graph.detail.success_count"), successCount]);
-      rows.push([t("js.graph.detail.fail_count"), failCount]);
-      if (meta.error_message) rows.push([t("js.graph.detail.reason"), meta.error_message]);
     } else if (node.type === "backup") {
       if (meta.device_name) rows.push([t("js.graph.detail.device"), meta.device_name]);
       rows.push([t("js.graph.detail.started_at"), formatDate(meta.started_at)]);
@@ -839,20 +760,6 @@ window.NB.ready(function initGraphPage() {
     }
     rows.forEach(([label, value]) => els.inspectorDetails.appendChild(detailRow(label, value)));
 
-    const events = Array.isArray(meta.events) ? meta.events : [];
-    els.inspectorEvents.hidden = !events.length;
-    els.inspectorEventList.replaceChildren();
-    events.forEach((event) => {
-      const row = document.createElement("div");
-      row.className = "graph-event-row";
-      const title = document.createElement("strong");
-      title.textContent = event.event || t("js.graph.event");
-      const timestamp = document.createElement("span");
-      timestamp.textContent = formatDate(event.created_at);
-      row.append(title, timestamp);
-      els.inspectorEventList.appendChild(row);
-    });
-
     if (node.href) {
       els.inspectorLink.hidden = false;
       els.inspectorLink.href = node.href;
@@ -860,9 +767,7 @@ window.NB.ready(function initGraphPage() {
       els.inspectorLink.hidden = true;
       els.inspectorLink.removeAttribute("href");
     }
-    const expandable = node.type === "cluster" && (
-      Boolean(node.meta?.run_id) || Boolean(node.meta?.resource_scope)
-    );
+    const expandable = node.type === "cluster" && Boolean(node.meta?.resource_scope);
     if (els.inspectorExpand) {
       els.inspectorExpand.hidden = !expandable;
       els.inspectorExpand.disabled = !expandable;
@@ -891,8 +796,6 @@ window.NB.ready(function initGraphPage() {
       detailRow(t("js.graph.detail.source"), source?.label || edge.source || "—"),
       detailRow(t("js.graph.detail.target"), target?.label || edge.target || "—"),
     );
-    els.inspectorEvents.hidden = true;
-    els.inspectorEventList.replaceChildren();
     els.inspectorLink.hidden = true;
     els.inspectorLink.removeAttribute("href");
     if (els.inspectorExpand) {
@@ -913,11 +816,9 @@ window.NB.ready(function initGraphPage() {
     }
   }
 
-  async function loadGraph(mode = state.mode, scope = state.scope) {
+  async function loadGraph(scope = state.scope) {
     const requestId = ++state.requestId;
-    state.mode = mode;
     state.scope = {
-      runId: String(scope?.runId || ""),
       groupId: scope?.groupId == null || scope.groupId === "" ? "" : String(scope.groupId),
       platform: String(scope?.platform || ""),
       detail: Boolean(scope?.detail),
@@ -928,23 +829,12 @@ window.NB.ready(function initGraphPage() {
     state.nodeMap.clear();
     state.filters.clear();
     if (els.truncation) els.truncation.hidden = true;
-    // 先清掉上一种模式的筛选项，避免时间范围控件显示时短暂撑出滚动条。
     if (els.filters) els.filters.textContent = t("js.graph.loading");
-    updateModeCopy();
-    updateDaysLabel();
     updateScopeControl();
     showLoading(true);
     setStatus(t("js.graph.loading"));
-    document.querySelectorAll("[data-mode]").forEach((button) => {
-      const active = button.dataset.mode === state.mode;
-      button.classList.toggle("is-active", active);
-      button.setAttribute("aria-selected", active ? "true" : "false");
-    });
-    const activeModeButton = root.querySelector(`[data-mode="${state.mode}"]`);
-    root.querySelector("[role=tabpanel]")?.setAttribute("aria-labelledby", activeModeButton?.id || "");
 
-    const query = new URLSearchParams({ mode: state.mode, days: String(state.days) });
-    if (state.scope.runId) query.set("run_id", state.scope.runId);
+    const query = new URLSearchParams();
     if (state.scope.groupId) query.set("group_id", state.scope.groupId);
     if (state.scope.platform) query.set("platform", state.scope.platform);
     if (state.scope.detail) query.set("detail", "true");
@@ -980,30 +870,11 @@ window.NB.ready(function initGraphPage() {
     if (!els.truncation) return;
     const meta = state.payload?.meta || {};
     const aggregated = Boolean(meta.aggregated);
-    const truncated = Boolean(meta.truncated);
-    els.truncation.hidden = !aggregated && !truncated;
-    if (aggregated && truncated) {
-      els.truncation.textContent = t("js.graph.aggregated_truncated", {
-        value0: meta.aggregated_device_count || 0,
-        value1: meta.displayed_anomaly_device_count || 0,
-        value2: meta.aggregated_run_count || 0,
-      });
-    } else if (aggregated) {
+    els.truncation.hidden = !aggregated;
+    if (aggregated) {
       els.truncation.textContent = t("js.graph.aggregated", {
         value0: meta.aggregated_device_count || 0,
         value1: meta.displayed_anomaly_device_count || 0,
-      });
-    } else if (truncated) {
-      if (meta.focus_run_id || meta.focus_group_id || meta.focus_platform) {
-        els.truncation.textContent = t("js.graph.detail_limited", {
-          value0: state.payload?.summary?.total_devices || 0,
-          value1: state.payload?.summary?.displayed_devices || 0,
-        });
-        return;
-      }
-      els.truncation.textContent = t("js.graph.truncated", {
-        value0: meta.max_runs || 240,
-        value1: meta.max_items_per_run || 160,
       });
     }
   }
@@ -1012,11 +883,11 @@ window.NB.ready(function initGraphPage() {
     state.search = String(event.target.value || "");
     renderChart();
     window.clearTimeout(state.searchRequestTimer);
-    if (state.mode !== "resource" || !state.payload?.meta?.aggregated) return;
+    if (!state.payload?.meta?.aggregated) return;
     if (state.search.trim().length < 2) {
       if (state.scope.query) {
         state.searchRequestTimer = window.setTimeout(() => {
-          loadGraph("resource", { ...state.scope, query: "" });
+          loadGraph({ ...state.scope, query: "" });
         }, SERVER_SEARCH_DELAY);
       }
       return;
@@ -1024,7 +895,7 @@ window.NB.ready(function initGraphPage() {
     state.searchRequestTimer = window.setTimeout(() => {
       const query = state.search.trim();
       if (query === state.scope.query) return;
-      loadGraph("resource", { ...state.scope, query });
+      loadGraph({ ...state.scope, query });
     }, SERVER_SEARCH_DELAY);
   });
   els.searchContext?.addEventListener("click", () => {
@@ -1037,11 +908,6 @@ window.NB.ready(function initGraphPage() {
     updateAnomalyControl();
     renderChart();
   });
-  els.days?.addEventListener("input", (event) => {
-    state.days = Number(event.target.value || 7);
-    updateDaysLabel();
-  });
-  els.days?.addEventListener("change", () => loadGraph(state.mode, state.scope));
   els.filters?.addEventListener("change", (event) => {
     const checkbox = event.target.closest("input[data-filter-type]");
     if (!checkbox) return;
@@ -1059,7 +925,7 @@ window.NB.ready(function initGraphPage() {
     state.searchContext = true;
     state.anomalyFocus = false;
     window.clearTimeout(state.searchRequestTimer);
-    state.scope = { runId: "", groupId: "", platform: "", detail: false, query: "" };
+    state.scope = { groupId: "", platform: "", detail: false, query: "" };
     if (els.search) els.search.value = "";
     state.filters.clear();
     makeFilterList();
@@ -1069,7 +935,7 @@ window.NB.ready(function initGraphPage() {
     renderChart();
   });
   els.overview?.addEventListener("click", () => {
-    loadGraph(state.mode, { runId: "", groupId: "", platform: "", detail: false, query: "" });
+    loadGraph({ groupId: "", platform: "", detail: false, query: "" });
   });
   root.querySelector("[data-graph-recenter]")?.addEventListener("click", () => {
     if (state.view === "list") return;
@@ -1084,23 +950,13 @@ window.NB.ready(function initGraphPage() {
     const node = state.nodeMap.get(state.selectedId);
     if (!node || node.type !== "cluster") return;
     if (node.meta?.resource_scope) {
-      loadGraph("resource", {
-        runId: "",
+      loadGraph({
         groupId: node.meta.group_id ?? "",
         platform: node.meta.platform ?? "",
         detail: true,
         query: "",
       });
-      return;
     }
-    if (!node.meta?.run_id) return;
-    loadGraph("trace", {
-      runId: node.meta.run_id,
-      groupId: node.meta.group_id ?? "",
-      platform: node.meta.platform ?? "",
-      detail: node.meta.aggregate_kind === "platform",
-      query: "",
-    });
   });
     root.querySelectorAll("[data-view-mode]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -1114,9 +970,6 @@ window.NB.ready(function initGraphPage() {
     if (!button) return;
     const node = state.nodeMap.get(button.dataset.listNodeId);
     if (node) selectNode(node);
-  });
-  document.querySelectorAll("[data-mode]").forEach((button) => {
-    button.addEventListener("click", () => loadGraph(button.dataset.mode || "resource", {}));
   });
   chart.on("click", (params) => {
     if (params.dataType === "edge" && params.data?.source && params.data?.target) {
@@ -1142,8 +995,6 @@ window.NB.ready(function initGraphPage() {
     if (event.key === "Escape") renderInspector(null);
   });
 
-  updateModeCopy();
   renderLegend();
-  updateDaysLabel();
   loadGraph();
 }, { name: "graph-page" });
